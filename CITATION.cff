@@ -1,0 +1,120 @@
+cff-version: 1.2.0
+message: "If you use DSpace, please cite this standalone repository along with SlicerDSpace and the relevant component-method papers."
+title: "DSpace: standalone diffusion MRI anatomical reconstruction, microstructure, tractography, and parallel cohort scheduling suite"
+type: software
+authors:
+  - family-names: Li
+    given-names: Chengjin
+repository-code: "https://github.com/ChengjinLii/DSpace"
+url: "https://github.com/ChengjinLii/DSpace"
+license: BSD-3-Clause
+version: "1.0.0"
+date-released: "2026-11-30"
+abstract: >-
+  DSpace is a standalone, 3D-Slicer-independent Python implementation of the
+  diffusion MRI algorithms, numerical/GPU performance optimizations, hardware
+  adaptation, and adaptive parallel cohort scheduling developed for SlicerDSpace.
+  It runs natively in plain Python for preprocessing, brain masking, DDSeg,
+  DDParcel, DDSurfer cortical surface reconstruction, microstructure modeling
+  (DTI, Free Water, iFW, NODDI, DKI, MK-Curve), tractography (CSD-ACT-SIFT2,
+  DTI, SAF, UKF), bundle analysis (WMQL, TractCloud, WMA), and connectomics.
+preferred-citation:
+  type: article
+  title: "SlicerDSpace: a T1-weighted-image-free 3D Slicer workflow for diffusion MRI anatomical priors, microstructure and connectivity analysis"
+  authors:
+    - family-names: Li
+      given-names: Chengjin
+    - family-names: Zhang
+      given-names: Wei
+    - family-names: Ji
+      given-names: Wenjun
+    - family-names: Zhang
+      given-names: Fan
+  year: 2026
+  notes: "Manuscript in preparation; replace this entry with the final publication metadata after acceptance."
+references:
+  # The three method papers below were verified individually against
+  # Crossref (https://api.crossref.org/works/<doi>) before being added
+  # here; author lists are copied exactly as Crossref returns them
+  # (including each paper's own choice of hyphen/apostrophe glyphs), so
+  # the DDSurfer and DDSeg/DDParcel entries differ slightly in that regard.
+  - type: article
+    title: "DDSurfer: A Weakly‐Supervised Dual‐Stream Deep Learning Framework for Cortical Surface Reconstruction From Diffusion MRI"
+    authors:
+      - given-names: Chengjin
+        family-names: Li
+      - given-names: Wei
+        family-names: Zhang
+      - given-names: Xi
+        family-names: Zhu
+      - given-names: Yuqian
+        family-names: Chen
+      - given-names: "Nir A."
+        family-names: Sochen
+      - given-names: Jarrett
+        family-names: Rushmore
+      - given-names: "Carl‐Fredrik"
+        family-names: Westin
+      - given-names: Yogesh
+        family-names: Rathi
+      - given-names: "Lauren J."
+        family-names: O'Donnell
+      - given-names: Ofer
+        family-names: Pasternak
+      - given-names: Fan
+        family-names: Zhang
+    journal: "Advanced Science"
+    year: 2026
+    start: "e76596"
+    doi: "10.1002/advs.76596"
+    notes: "e76596 is the article number (continuous-publication journal; CFF has no dedicated article-number field, so it is recorded via `start`)."
+  - type: article
+    title: "Deep learning based segmentation of brain tissue from diffusion MRI"
+    authors:
+      - given-names: Fan
+        family-names: Zhang
+      - given-names: Anna
+        family-names: Breger
+      - given-names: "Kang Ik Kevin"
+        family-names: Cho
+      - given-names: Lipeng
+        family-names: Ning
+      - given-names: "Carl-Fredrik"
+        family-names: Westin
+      - given-names: "Lauren J."
+        family-names: "O’Donnell"
+      - given-names: Ofer
+        family-names: Pasternak
+    journal: "NeuroImage"
+    year: 2021
+    volume: "233"
+    start: "117934"
+    doi: "10.1016/j.neuroimage.2021.117934"
+  - type: article
+    title: "DDParcel: Deep Learning Anatomical Brain Parcellation From Diffusion MRI"
+    authors:
+      - given-names: Fan
+        family-names: Zhang
+      - given-names: "Kang Ik Kevin"
+        family-names: Cho
+      - given-names: Johanna
+        family-names: Seitz-Holland
+      - given-names: Lipeng
+        family-names: Ning
+      - given-names: "Jon Haitz"
+        family-names: Legarreta
+      - given-names: Yogesh
+        family-names: Rathi
+      - given-names: "Carl-Fredrik"
+        family-names: Westin
+      - given-names: "Lauren J."
+        family-names: "O’Donnell"
+      - given-names: Ofer
+        family-names: Pasternak
+    journal: "IEEE Transactions on Medical Imaging"
+    year: 2024
+    volume: "43"
+    issue: "3"
+    start: "1191"
+    end: "1202"
+    doi: "10.1109/TMI.2023.3331691"

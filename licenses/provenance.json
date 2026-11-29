@@ -1,0 +1,228 @@
+{
+  "version": 1,
+  "reviewed_date": "2026-10-21",
+  "scope": "Recorded source/data licenses including the native MK-Curve translation; not a blanket legal clearance or model-asset license",
+  "records": [
+    {
+      "id": "conversion",
+      "license": "LicenseRef-BWH-Conversion-1.0",
+      "path": "anatomy/parcellation/conversion/LICENSE.txt",
+      "sha256": "16a15d928c5adec6a55c07e0e64cdb83934f55c747dcede9a30cca80d2c2ad52",
+      "source": "https://github.com/pnlbwh/conversion/blob/cdd433adff3eebc486f2b5648714cbfe93b9422e/LICENSE",
+      "covers": ["anatomy/parcellation/conversion", "anatomy/surface/ddsurfer_backend/preprocessing/conversion"],
+      "conditions": "Preserve the BWH agreement, required attribution and notices; identify local modifications. Third-party data remain subject to their own terms."
+    },
+    {
+      "id": "freesurfer_lut",
+      "license": "LicenseRef-FreeSurfer-1.0",
+      "path": "licenses/FreeSurfer.txt",
+      "sha256": "00e8828048f25d76cc2165ff7420361b83a8aa29525671089e9f40729d7353ff",
+      "source": "https://github.com/freesurfer/freesurfer/blob/4f8728e5132e8d39a8f1bf3d24d15fed62f4fc9d/LICENSE.txt",
+      "covers": ["anatomy/parcellation/conversion/data/FreeSurferColorLUT.txt"],
+      "conditions": "Retain the MGH agreement, required attribution and original LUT header. This does not license FreeSurfer-derived templates or subject data."
+    },
+    {
+      "id": "ddsurfer",
+      "license": "MIT",
+      "path": "anatomy/surface/ddsurfer_backend/LICENSE.txt",
+      "sha256": "b1df42f0d6aed2fec8d5235202c9ca13d62717448a20d12b51869c5d9f19cf79",
+      "source": "https://github.com/NeuroDMRI/DDSurfer/blob/0c399ef8ff8c9931730cab6beaf5796ee61243ca/LICENSE",
+      "covers": ["anatomy/surface/ddsurfer_backend"],
+      "conditions": "Preserve the MIT copyright/permission notice. Derived conversion and PyTorch3D code retain their separate terms; no weight/template rights are inferred."
+    },
+    {
+      "id": "pytorch3d",
+      "license": "BSD-3-Clause",
+      "path": "licenses/PyTorch3D.txt",
+      "sha256": "6da05663049417a91409fa349bfad5778ed56c9ef68226dde28dffd541481579",
+      "source": "https://github.com/NeuroDMRI/DDSurfer/blob/c3b2d40ead82b316f0adec900a23979f629da70b/utils/LICENSE.pytorch3d",
+      "covers": ["anatomy/surface/ddsurfer_backend/utils/mesh.py", "anatomy/surface/ddsurfer_backend/utils/loss.py", "anatomy/surface/ddsurfer_backend/utils/LICENSE.pytorch3d"],
+      "conditions": "Preserve Meta copyright, conditions and disclaimer for PyTorch3D-derived mesh and optional training-loss helpers. The covered training helper does not add a production inference dependency."
+    },
+    {
+      "id": "mkcurve",
+      "license": "LicenseRef-MK-Curve-BWH-1.0",
+      "path": "licenses/MK-Curve-LICENSE.txt",
+      "sha256": "1d7e4a343454fd43def6a0f78e9d5fb074e4a1a06ae525f1ac7046e16721a548",
+      "source": "https://github.com/zhangfanmark/MK-Curve/blob/9a213e1a5850fe50c998793f31ed852df00242f8/LICENSE",
+      "covers": ["microstructure/mkcurve.py"],
+      "conditions": "Preserve the complete BWH MK-Curve agreement and attribution; identify the modified Python translation as unofficial. No endorsement or clinical clearance is implied."
+    },
+    {
+      "id": "wma_preprocessing",
+      "license": "LicenseRef-WMA-Slicer-BWH",
+      "path": "licenses/WMA.txt",
+      "sha256": "03fc5cd907e5c2004ce199d66318d32a08fa2de2b5b28bee184edda6307d0b86",
+      "source": "https://github.com/SlicerDMRI/whitematteranalysis/blob/4532b911386d2d1bc7ebba63fdd13e65b1660623/License.txt",
+      "covers": ["tractography/wma_preprocessing.py", "tractography/wma_transform.py", "tractography/wma_fibers.py"],
+      "conditions": "Preserve the full Slicer/BWH agreement and attribution; clearly identify this modified bulk implementation, not an original upstream release. No model/atlas rights are inferred."
+    },
+    {
+      "id": "freewater_wls",
+      "license": "BSD-3-Clause",
+      "path": "licenses/DIPY.txt",
+      "sha256": "b3507d2424d4b01d04345193e02642f9f1af35dd96517a75e3bd815953dfae5f",
+      "source": "https://github.com/dipy/dipy/blob/1b0b3e2a0b0c8611287f4677f21356b704495665/LICENSE",
+      "covers": ["microstructure/freewater_wls.py", "microstructure/freewater_dispatch.py"],
+      "conditions": "Preserve the DIPY copyright, BSD-3-Clause conditions and disclaimer. Identify the diagonal-free adaptation; no upstream endorsement or changed estimator is implied."
+    },
+    {
+      "id": "mkcurve_dki",
+      "license": "MPL-2.0",
+      "path": "licenses/MK-Curve-DKI-MPL-2.0.txt",
+      "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+      "source": "https://github.com/zhangfanmark/MK-Curve/blob/9a213e1a5850fe50c998793f31ed852df00242f8/lib/DKI/LICENSE",
+      "covers": ["microstructure/mkcurve_tensor.py", "microstructure/mkcurve_directions.json"],
+      "conditions": "Keep NYU/University of Antwerp copyright and MPL-2.0 notices; distribute the modified covered source files under MPL-2.0 with the extension. Other files are not automatically relicensed."
+    },
+    {
+      "id": "slicerdmri_tensor_fit",
+      "license": "LicenseRef-3D-Slicer-Contribution-BWH",
+      "path": "licenses/SlicerDMRI.txt",
+      "sha256": "03fc5cd907e5c2004ce199d66318d32a08fa2de2b5b28bee184edda6307d0b86",
+      "source": "https://github.com/SlicerDMRI/SlicerDMRI/blob/a40200bfb9df21a6092b308188175d1e339b5771/License.txt",
+      "covers": ["shared/teem_dti.py"],
+      "conditions": "Preserve the full 3D Slicer Contribution and Software License Agreement and attribution; identify shared/teem_dti.py as a modified Python reimplementation of SlicerDMRI DWIToDTIEstimation, DiffusionTensorScalarMeasurements and vtkTeemEstimateDiffusionTensor, not an upstream release. The plugin calls the Teem library that 3D Slicer ships (LGPL-2.1 with a static-linking exception) and does not redistribute it."
+    },
+    {
+      "id": "pnl_cnn",
+      "license": "LicenseRef-PNL-CNN-BWH",
+      "path": "shared/pnl_cnn/LICENSE.txt",
+      "sha256": "2586e5953fa5a9bd8d700c21db9503ed448a57209f6e4f24ec3f8d5381715902",
+      "source": "https://github.com/ChengjinLii/PNLBrainMask-Torch/blob/8d201a50447ebea8b10a4f252bfd262931603970/LICENSE",
+      "covers": ["shared/pnl_cnn"],
+      "conditions": "Clause (b): print the licence terms, prefaced by the fixed sentence, in every copy and in the user documentation (docs/licenses/pnl_brain_mask.md, THIRD_PARTY_NOTICES.md). Clause (c): keep all attributions and notices. Clause (d): mark modified versions as modified (header comment on each modified Python file; patch list in shared/pnl_cnn/UPSTREAM.json). Model weights and the IIT template are separate assets with their own terms."
+    }
+  ],
+  "python_packages": {
+    "description": "Licence names of the Python packages that setup installs, shown in the setup licence dialog (S3-2). Keys are canonical package names. The setup licence version is the SHA-256 of the sorted (package, licence) list of the packages in the plan.",
+    "reviewed_date": "2026-11-07",
+    "records": {
+      "numpy": {
+        "license": "BSD-3-Clause",
+        "evidence": "installed metadata, venv13 numpy 2.4.6 (License-Expression also lists bundled 0BSD, MIT, Zlib, CC0-1.0 components)"
+      },
+      "scipy": {
+        "license": "BSD-3-Clause",
+        "evidence": "installed metadata, venv13 scipy 1.17.1 (classifier: BSD License)"
+      },
+      "nibabel": {
+        "license": "MIT",
+        "evidence": "installed metadata, venv13 nibabel 5.4.2"
+      },
+      "dipy": {
+        "license": "BSD-3-Clause",
+        "evidence": "installed metadata, venv13 dipy 1.12.1 (classifier: BSD License)",
+        "file": "licenses/DIPY.txt"
+      },
+      "simpleitk": {
+        "license": "Apache-2.0",
+        "evidence": "installed metadata, venv13 SimpleITK 2.5.5",
+        "file": "licenses/Apache-2.0.txt"
+      },
+      "dmri-amico": {
+        "license": "Proprietary (as stated in the PyPI metadata; read the project terms)",
+        "evidence": "PyPI project JSON, retrieved 2026-11-07, dmri-amico 2.1.1 (classifier: Other/Proprietary License)"
+      },
+      "rtree": {
+        "license": "MIT",
+        "evidence": "uv cache metadata, rtree 1.4.1"
+      },
+      "trimesh": {
+        "license": "MIT",
+        "evidence": "installed metadata, venv13 trimesh 4.12.2"
+      },
+      "vtk": {
+        "license": "BSD-3-Clause",
+        "evidence": "installed metadata, venv13 vtk 9.5.2 (License: BSD)"
+      },
+      "torch": {
+        "license": "BSD-3-Clause",
+        "evidence": "uv cache metadata, torch 2.4.1"
+      },
+      "torchvision": {
+        "license": "BSD-3-Clause",
+        "evidence": "uv cache metadata, torchvision 0.19.1 (License: BSD)"
+      },
+      "h5py": {
+        "license": "BSD-3-Clause",
+        "evidence": "installed metadata, venv13 h5py 3.16.0"
+      },
+      "joblib": {
+        "license": "BSD-3-Clause",
+        "evidence": "installed metadata, venv13 joblib 1.6.0"
+      },
+      "matplotlib": {
+        "license": "PSF-based Matplotlib licence",
+        "evidence": "installed metadata, venv13 matplotlib 3.10.8 (classifier: Python Software Foundation License)"
+      },
+      "pandas": {
+        "license": "BSD-3-Clause",
+        "evidence": "uv cache metadata, pandas 2.3.3"
+      },
+      "pillow": {
+        "license": "MIT-CMU (HPND)",
+        "evidence": "installed metadata, venv13 Pillow 13.0.0 (License-Expression: MIT-CMU)"
+      },
+      "plumbum": {
+        "license": "MIT",
+        "evidence": "PyPI project JSON, retrieved 2026-11-07, plumbum 1.9.0 (classifier: MIT License)"
+      },
+      "pynrrd": {
+        "license": "MIT",
+        "evidence": "installed metadata, venv13 pynrrd 1.1.3"
+      },
+      "scikit-image": {
+        "license": "BSD-3-Clause",
+        "evidence": "uv cache metadata, scikit-image 0.26.0 (classifier: BSD License)"
+      },
+      "scikit-learn": {
+        "license": "BSD-3-Clause",
+        "evidence": "installed metadata, venv13 scikit-learn 1.9.0"
+      },
+      "statsmodels": {
+        "license": "BSD-3-Clause",
+        "evidence": "PyPI project JSON, retrieved 2026-11-07, statsmodels 0.14.4 (classifier: BSD License)"
+      },
+      "xlrd": {
+        "license": "BSD-3-Clause",
+        "evidence": "PyPI project JSON, retrieved 2026-11-07, xlrd 2.0.1 (License: BSD)"
+      },
+      "hatchling": {
+        "license": "MIT",
+        "evidence": "uv cache metadata, hatchling 1.33.0"
+      },
+      "editables": {
+        "license": "MIT",
+        "evidence": "uv cache metadata, editables 0.6"
+      },
+      "setuptools-scm": {
+        "license": "MIT",
+        "evidence": "PyPI project JSON, retrieved 2026-11-07, setuptools-scm 9.2.2 (classifier: MIT License)"
+      },
+      "setuptools": {
+        "license": "MIT",
+        "evidence": "uv cache metadata, setuptools 78.1.0"
+      },
+      "wheel": {
+        "license": "MIT",
+        "evidence": "PyPI project JSON, retrieved 2026-11-07, wheel 0.46.3 (License-Expression: MIT)"
+      },
+      "tract-querier": {
+        "license": "Modified BSD",
+        "evidence": "Repo record: tractography/wmql_queries/official/LICENSE.txt (pinned demianw/tract_querier)",
+        "file": "tractography/wmql_queries/official/LICENSE.txt"
+      },
+      "whitematteranalysis": {
+        "license": "3D Slicer / BWH Contribution and Software License Agreement (BSD style)",
+        "evidence": "Repo record: licenses/WMA.txt",
+        "file": "licenses/WMA.txt"
+      },
+      "tractcloud": {
+        "license": "3D Slicer / BWH Contribution and Software License Agreement (BSD style)",
+        "evidence": "Pinned SlicerDMRI/TractCloud LICENSE (same agreement as licenses/SlicerDMRI.txt)",
+        "file": "licenses/SlicerDMRI.txt"
+      }
+    }
+  }
+}

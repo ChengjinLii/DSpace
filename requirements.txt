@@ -1,0 +1,28 @@
+# Core standalone runtime dependencies (zero 3D Slicer requirement)
+numpy>=1.24
+scipy>=1.10
+nibabel>=5.0
+pynrrd>=1.0
+SimpleITK>=2.3
+dipy>=1.9,<1.12; python_version < '3.11'
+dipy>=1.9; python_version >= '3.11'
+vtk>=9.2
+scikit-image>=0.21
+scikit-learn>=1.3
+pandas>=2.0
+matplotlib>=3.7
+trimesh>=4.0
+rtree>=1.0
+joblib>=1.3
+packaging>=23.0
+PyYAML>=6.0
+psutil>=5.9
+
+# Optional deep-learning dependencies (DDSeg, DDParcel, DDSurfer, PNL CNN, TractCloud)
+# Install PyTorch matching your CUDA/MPS/CPU platform: https://pytorch.org/get-started/locally/
+# torch>=2.2
+# torchvision>=0.17
+
+# Optional NODDI acceleration (AMICO)
+# dmri-amico>=2.0
+# cvxpy>=1.4

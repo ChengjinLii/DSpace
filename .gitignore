@@ -1,0 +1,38 @@
+# Python caches and build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+!anatomy/surface/ddsurfer_backend/inference/bin/*.so
+*.pyd
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+.dspace-test-venv/
+
+# Test, lint, and coverage artifacts
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Runtime caches, outputs, and downloaded model weights
+cache/
+outputs/
+batch_outputs/
+00_batch_metadata/
+*.log
+*.tmp
+
+# OS and editor metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

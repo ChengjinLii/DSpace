@@ -1,0 +1,356 @@
+{
+  "kind": "slicerdsurfer_model_asset_manifest",
+  "version": 1,
+  "default_profile": "core",
+  "asset_source_policy": "Verified model assets and WMA atlases are hosted in the permanent NeuroDMRI/SlicerDSpace GitHub Release 'assets', decoupled from software release tags and requiring zero Git LFS. Git LFS support is retained only as a legacy compatibility fallback.",
+  "default_asset_source_ids": [
+    "slicerdsurfer_models_release",
+    "github_lfs",
+    "huggingface",
+    "zenodo"
+  ],
+  "asset_sources": {
+    "github_lfs": {
+      "kind": "git-lfs",
+      "status": "legacy",
+      "description": "Legacy compatibility source for old checkouts and conversion-test fixtures; production model assets live in the independent model repository."
+    },
+    "slicerdsurfer_models_git": {
+      "kind": "url-template",
+      "status": "legacy",
+      "description": "Retired Git LFS source alias redirected to NeuroDMRI/SlicerDSpace permanent GitHub Release 'assets'.",
+      "base_url": "https://github.com/NeuroDMRI/SlicerDSpace/releases/download/assets",
+      "url_template": "https://github.com/NeuroDMRI/SlicerDSpace/releases/download/assets/{sha256}-{filename}"
+    },
+    "slicerdsurfer_models_release": {
+      "kind": "url-template",
+      "status": "active",
+      "description": "Official NeuroDMRI/SlicerDSpace permanent GitHub Release 'assets' mirror for verified model weights and templates (no Git LFS required).",
+      "base_url": "https://github.com/NeuroDMRI/SlicerDSpace/releases/download/assets",
+      "url_template": "https://github.com/NeuroDMRI/SlicerDSpace/releases/download/assets/{sha256}-{filename}"
+    },
+    "huggingface": {
+      "kind": "url-template",
+      "status": "planned",
+      "description": "Planned Hugging Face asset mirror.",
+      "base_url": "https://huggingface.co/datasets/ChengjinLii/SlicerDDSurfer-models/resolve/v0.1.0",
+      "url_template": "https://huggingface.co/datasets/ChengjinLii/SlicerDDSurfer-models/resolve/v0.1.0/{path_urlencoded}"
+    },
+    "zenodo": {
+      "kind": "url-template",
+      "status": "planned",
+      "description": "Planned DOI-backed asset mirror after redistribution permissions are confirmed.",
+      "base_url": "https://zenodo.org/records/REPLACE_WITH_RECORD_ID/files",
+      "url_template": "https://zenodo.org/records/REPLACE_WITH_RECORD_ID/files/{path_urlencoded}"
+    }
+  },
+  "asset_records": {
+    "Resources/Data/100HCP-population-mean-T2.nii.gz": {
+      "sha256": "b93f2272e4cf544727daa7b65018fb04003f3e4c25863610394332062de95bb7",
+      "size_bytes": 39100303
+    },
+    "parcellation/conversion/tests/data/CONVERTED_WIP_dti_ax_601.nii.gz": {
+      "sha256": "d5a797f5ed5ca3ab0c34b76a2af14874120db47b25f51d000d6d5037a5d4b03e",
+      "size_bytes": 3205521
+    },
+    "parcellation/conversion/tests/data/Multi_WIP_dti_ax_601.nii.gz": {
+      "sha256": "4404dadcf1f5439302ad8d840b6bdf138ad9294ce9fa777e666f2aa5f3e9147d",
+      "size_bytes": 2886960
+    },
+    "parcellation/conversion/tests/data/Repeated_WIP_dti_ax_601.nii.gz": {
+      "sha256": "4404dadcf1f5439302ad8d840b6bdf138ad9294ce9fa777e666f2aa5f3e9147d",
+      "size_bytes": 2886960
+    },
+    "parcellation/conversion/tests/data/WIP_dti_ax_601.nii.gz": {
+      "sha256": "4404dadcf1f5439302ad8d840b6bdf138ad9294ce9fa777e666f2aa5f3e9147d",
+      "size_bytes": 2886960
+    },
+    "parcellation/weights/Fused-Unet-v3-noMax-axial.pkl": {
+      "sha256": "e330123ba4fb3ea440a3deb4c16200f74a8022cab41902f5c9239b45e81cb527",
+      "size_bytes": 51611581
+    },
+    "parcellation/weights/Fused-Unet-v3-noMax-coronal.pkl": {
+      "sha256": "1690ae3a6631d32579b1b91648098f68ac01d272c9c3cc2d52e44924df5ab05c",
+      "size_bytes": 51611581
+    },
+    "parcellation/weights/Fused-Unet-v3-noMax-sagittal.pkl": {
+      "sha256": "82b3843cdfdb551eca21ac78b300a52f1c7e42eded92ef2bcf6e0084e44c78ad",
+      "size_bytes": 51560621
+    },
+    "parcellation/weights/backbones/dti-FractionalAnisotropy-reg-NormMasked-axial.pkl": {
+      "sha256": "a96335aa059bcbd3b079f17fb1aa768b224a3ed94dec7baf3a47cd30b551139a",
+      "size_bytes": 21682268
+    },
+    "parcellation/weights/backbones/dti-FractionalAnisotropy-reg-NormMasked-coronal.pkl": {
+      "sha256": "45ef5359104a31b62ccae7045bfec25725fbff4e67fa6a145e58d40285211f87",
+      "size_bytes": 21682268
+    },
+    "parcellation/weights/backbones/dti-FractionalAnisotropy-reg-NormMasked-sagittal.pkl": {
+      "sha256": "d9c1d83d59fce85c2b6ed5074bea0895822d25a2117267b569398ca73ebd660d",
+      "size_bytes": 21660428
+    },
+    "parcellation/weights/backbones/dti-MidEigenvalue-reg-NormMasked-axial.pkl": {
+      "sha256": "75dab6bf98a631693db4414b3778aad18367cac5c810d55f6daec5e6477cddbe",
+      "size_bytes": 21682268
+    },
+    "parcellation/weights/backbones/dti-MidEigenvalue-reg-NormMasked-coronal.pkl": {
+      "sha256": "47672c0b700164397c5fe6198ee8936c8a09d46d3ffda4bed43752464a42c9cd",
+      "size_bytes": 21682268
+    },
+    "parcellation/weights/backbones/dti-MidEigenvalue-reg-NormMasked-sagittal.pkl": {
+      "sha256": "39cee3bfd6726acad53386c3d64b4b7e4fbbc797788eb938b0a49deecabcd450",
+      "size_bytes": 21660428
+    },
+    "parcellation/weights/backbones/dti-MinEigenvalue-reg-NormMasked-axial.pkl": {
+      "sha256": "2828a3ddaab013b05ef2a8535914edc4022743be146f6d61543f86981458a3cd",
+      "size_bytes": 21682268
+    },
+    "parcellation/weights/backbones/dti-MinEigenvalue-reg-NormMasked-coronal.pkl": {
+      "sha256": "5110c611191dfdeb5c3ae7a606e1bcf67ddef3349c468b7718dcb30ccb7f6207",
+      "size_bytes": 21682268
+    },
+    "parcellation/weights/backbones/dti-MinEigenvalue-reg-NormMasked-sagittal.pkl": {
+      "sha256": "b18c5d5fd3ea6204b4851969c226caa4ba942cd18361d454b7e5c86cec33394e",
+      "size_bytes": 21660428
+    },
+    "parcellation/weights/backbones/dti-Trace-reg-NormMasked-axial.pkl": {
+      "sha256": "d8dcf6877e372a9f1939818d236c5db833e84a1036749a5c05fd617a565f7a53",
+      "size_bytes": 21682268
+    },
+    "parcellation/weights/backbones/dti-Trace-reg-NormMasked-coronal.pkl": {
+      "sha256": "9c97f98133c7eb2ad7156cab08a57c8904f436f5a895193e26a3a0ed161c9ccc",
+      "size_bytes": 21682268
+    },
+    "parcellation/weights/backbones/dti-Trace-reg-NormMasked-sagittal.pkl": {
+      "sha256": "292f029a3d656a50329aa3bcce5bc9f795496bf434cb23d6769ee183478533b4",
+      "size_bytes": 21660428
+    },
+    "segmentation/weights/dti_axial.pt": {
+      "sha256": "e331fa15cb531958f892e1b03eaef8405c3ddd927f4cd7427de841f9e9f41e77",
+      "size_bytes": 124521692
+    },
+    "segmentation/weights/dti_coronal.pt": {
+      "sha256": "800a8467021471a99e9cbcec1e5b8cda4b0935018113a85b07d2b903890b8376",
+      "size_bytes": 124414816
+    },
+    "segmentation/weights/dti_sagittal.pt": {
+      "sha256": "5a150b5654d8f31ac03549bfd952aad40f176ffcd2c7bfb359ed9aaf3785612b",
+      "size_bytes": 124476546
+    },
+    "sentinel/slicerdsurfer_sentinel.txt": {
+      "sha256": "3a7dfbbf9ef3f95b485e5a412160a689448a6d31dd79202833f8c30ba6cc66f2",
+      "size_bytes": 150,
+      "source_ids": [
+        "slicerdsurfer_models_release"
+      ]
+    },
+    "surface/weights/manifest.json": {
+      "sha256": "f5cc5bb23375937feab1075dea2f06e8965f627285eb6a9fac295247ae21a01c",
+      "size_bytes": 1641,
+      "source_ids": [
+        "slicerdsurfer_models_release"
+      ]
+    },
+    "surface/weights/SHA256SUMS": {
+      "sha256": "c6677087eafc08e14e13356ca82a4e732016abf7f1e57f717addc4ca47314a71",
+      "size_bytes": 340,
+      "urls": [
+        "https://raw.githubusercontent.com/NeuroDMRI/DDSurfer/a5c6894cf7e64c1253e3d377904bec7831ce52db/weights/SHA256SUMS"
+      ],
+      "source_ids": [
+        "slicerdsurfer_models_release"
+      ]
+    },
+    "surface/weights/ddsurfer_lh_wm.pt": {
+      "sha256": "f35d6dbc16da8e5792543f794c8deb5fe7469fc279084022073d6a84d1ebed15",
+      "size_bytes": 45736497,
+      "urls": [
+        "https://raw.githubusercontent.com/NeuroDMRI/DDSurfer/a5c6894cf7e64c1253e3d377904bec7831ce52db/weights/ddsurfer_lh_wm.pt"
+      ],
+      "source_ids": [
+        "slicerdsurfer_models_release"
+      ]
+    },
+    "surface/weights/ddsurfer_rh_wm.pt": {
+      "sha256": "e16405c06c5766f2a25a844c4c67ff154e8610b634d9d22d4bbb24bfeda66bee",
+      "size_bytes": 45736497,
+      "urls": [
+        "https://raw.githubusercontent.com/NeuroDMRI/DDSurfer/a5c6894cf7e64c1253e3d377904bec7831ce52db/weights/ddsurfer_rh_wm.pt"
+      ],
+      "source_ids": [
+        "slicerdsurfer_models_release"
+      ]
+    },
+    "surface/weights/ddsurfer_lh_pial.pt": {
+      "sha256": "f538849c79287c39883fa374bc0d589637ef2ddd2a4efa52037ec52f3688ae34",
+      "size_bytes": 45736497,
+      "urls": [
+        "https://raw.githubusercontent.com/NeuroDMRI/DDSurfer/a5c6894cf7e64c1253e3d377904bec7831ce52db/weights/ddsurfer_lh_pial.pt"
+      ],
+      "source_ids": [
+        "slicerdsurfer_models_release"
+      ]
+    },
+    "surface/weights/ddsurfer_rh_pial.pt": {
+      "sha256": "70cb4784cf78bf3f68fd23d9248185ac021883d16c509467544bc91f595d4dd9",
+      "size_bytes": 45736497,
+      "urls": [
+        "https://raw.githubusercontent.com/NeuroDMRI/DDSurfer/a5c6894cf7e64c1253e3d377904bec7831ce52db/weights/ddsurfer_rh_pial.pt"
+      ],
+      "source_ids": [
+        "slicerdsurfer_models_release"
+      ]
+    },
+    "surface/template/ddsurfer_lh_template.obj": {
+      "sha256": "4da63ee7b02bd3b45a1164c6c030fdd0e18903c821b47cdd7fc9d492b0a9ed1c",
+      "size_bytes": 13275275,
+      "source_ids": [
+        "slicerdsurfer_models_release"
+      ]
+    },
+    "surface/template/ddsurfer_rh_template.obj": {
+      "sha256": "74186754cdac0510a595bab82818329703c9906384f1e6a8d1c8cad4eddaf1fe",
+      "size_bytes": 13420964,
+      "source_ids": [
+        "slicerdsurfer_models_release"
+      ]
+    },
+    "surface/template/100HCP-population-mean-T2-1mm.nii.gz": {
+      "sha256": "9c0f03a07b0967052d2be81bc359d188940f89794cd95c1369c48bc3a14e644a",
+      "size_bytes": 13803987,
+      "source_ids": [
+        "slicerdsurfer_models_release"
+      ]
+    }
+  },
+  "profiles": {
+    "sentinel": {
+      "description": "Tiny connectivity check for the model-asset downloader and public mirror without downloading model weights.",
+      "asset_groups": [
+        "download sentinel"
+      ],
+      "required_paths": [
+        "sentinel/slicerdsurfer_sentinel.txt"
+      ]
+    },
+    "surface": {
+      "description": "Manifest-configured DDSurfer TANet weights, transformed templates and 1-mm atlas.",
+      "asset_groups": [
+        "DDSurfer TANet surface model weights",
+        "1-mm registration atlas",
+        "transformed surface initialization meshes"
+      ],
+      "terms_notice": [
+        "DDCSR surface weights, HCP-like templates, surface initialization meshes, and subject-derived FA examples are provided through the external SlicerDSpace-models asset source, but public redistribution and DOI-archive terms require author confirmation before manuscript submission.",
+        "If redistribution terms cannot be confirmed, document an alternate access route in Data and Code Availability."
+      ],
+      "include_patterns": [
+        "surface/weights/**",
+        "surface/template/**"
+      ],
+      "required_paths": [
+        "surface/weights/manifest.json",
+        "surface/weights/SHA256SUMS",
+        "surface/weights/ddsurfer_lh_wm.pt",
+        "surface/weights/ddsurfer_rh_wm.pt",
+        "surface/weights/ddsurfer_lh_pial.pt",
+        "surface/weights/ddsurfer_rh_pial.pt",
+        "surface/template/ddsurfer_lh_template.obj",
+        "surface/template/ddsurfer_rh_template.obj",
+        "surface/template/100HCP-population-mean-T2-1mm.nii.gz"
+      ],
+      "external_overrides": [
+        "DDSURFER_CHECKPOINT_DIR",
+        "DDSURFER_TEMPLATE_DIR",
+        "DDSURFER_REGISTRATION_ATLAS"
+      ],
+      "terms_notices": [
+        "DDSurfer weights, transformed templates and the 1-mm atlas are mirrored from the recorded upstream revision. Public redistribution and DOI-archive terms require author confirmation before publication.",
+        "Subject-level diffusion data are not bundled with this profile."
+      ]
+    },
+    "segmentation": {
+      "description": "DDSeg DTI multi-view CNN weights.",
+      "asset_groups": [
+        "DDSeg tissue-segmentation weights"
+      ],
+      "terms_notice": [
+        "DDSeg weights are needed for segmentation. Confirm redistribution terms and cite the peer-reviewed DDSeg method paper before treating these weights as unrestricted public assets."
+      ],
+      "include_patterns": [
+        "segmentation/weights/**"
+      ],
+      "required_paths": [
+        "segmentation/weights/dti_axial.pt",
+        "segmentation/weights/dti_coronal.pt",
+        "segmentation/weights/dti_sagittal.pt"
+      ]
+    },
+    "parcellation": {
+      "description": "DDParcel fused U-Net and diffusion-backbone weights.",
+      "asset_groups": [
+        "DDParcel parcellation weights"
+      ],
+      "terms_notice": [
+        "DDParcel weights are needed for parcellation. Confirm redistribution terms and cite the peer-reviewed DDParcel method paper before treating these weights as unrestricted public assets."
+      ],
+      "include_patterns": [
+        "parcellation/weights/**",
+        "Resources/Data/100HCP-population-mean-T2.nii.gz"
+      ],
+      "required_paths": [
+        "parcellation/weights/Fused-Unet-v3-noMax-axial.pkl",
+        "parcellation/weights/Fused-Unet-v3-noMax-coronal.pkl",
+        "parcellation/weights/Fused-Unet-v3-noMax-sagittal.pkl",
+        "parcellation/weights/backbones/dti-FractionalAnisotropy-reg-NormMasked-axial.pkl",
+        "parcellation/weights/backbones/dti-FractionalAnisotropy-reg-NormMasked-coronal.pkl",
+        "parcellation/weights/backbones/dti-FractionalAnisotropy-reg-NormMasked-sagittal.pkl",
+        "parcellation/weights/backbones/dti-MidEigenvalue-reg-NormMasked-axial.pkl",
+        "parcellation/weights/backbones/dti-MidEigenvalue-reg-NormMasked-coronal.pkl",
+        "parcellation/weights/backbones/dti-MidEigenvalue-reg-NormMasked-sagittal.pkl",
+        "parcellation/weights/backbones/dti-MinEigenvalue-reg-NormMasked-axial.pkl",
+        "parcellation/weights/backbones/dti-MinEigenvalue-reg-NormMasked-coronal.pkl",
+        "parcellation/weights/backbones/dti-MinEigenvalue-reg-NormMasked-sagittal.pkl",
+        "parcellation/weights/backbones/dti-Trace-reg-NormMasked-axial.pkl",
+        "parcellation/weights/backbones/dti-Trace-reg-NormMasked-coronal.pkl",
+        "parcellation/weights/backbones/dti-Trace-reg-NormMasked-sagittal.pkl",
+        "Resources/Data/100HCP-population-mean-T2.nii.gz"
+      ]
+    },
+    "core": {
+      "description": "Recommended local-user profile: surface + segmentation + parcellation.",
+      "include_profiles": [
+        "surface",
+        "segmentation",
+        "parcellation"
+      ]
+    },
+    "quick-gate": {
+      "description": "Release quick-gate alias for core.",
+      "alias_for": "core"
+    },
+    "test-fixtures": {
+      "description": "Parcellation conversion test fixture data.",
+      "asset_groups": [
+        "conversion test NIfTI fixtures"
+      ],
+      "terms_notice": [
+        "Conversion test fixtures include a local LICENSE.txt derived from the dcm_qa_philips source; verify that all modified fixtures and DOI/archive uses remain covered before final submission."
+      ],
+      "include_patterns": [
+        "parcellation/conversion/tests/data/**"
+      ],
+      "required_paths": [
+        "parcellation/conversion/tests/data/WIP_dti_ax_601.nii.gz",
+        "parcellation/conversion/tests/data/CONVERTED_WIP_dti_ax_601.nii.gz",
+        "parcellation/conversion/tests/data/Multi_WIP_dti_ax_601.nii.gz",
+        "parcellation/conversion/tests/data/Repeated_WIP_dti_ax_601.nii.gz"
+      ]
+    },
+    "all": {
+      "description": "Every asset record declared by this manifest.",
+      "all_lfs": true
+    }
+  },
+  "ddsurfer_upstream_commit": "a5c6894cf7e64c1253e3d377904bec7831ce52db"
+}

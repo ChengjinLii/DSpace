@@ -1,0 +1,125 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dspace-dmri"
+version = "1.0.0"
+description = "Standalone, 3D-Slicer-independent diffusion MRI algorithm, optimization, and parallel cohort scheduling suite extracted from SlicerDSpace."
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE.txt"]
+requires-python = ">=3.10"
+authors = [
+  { name = "Chengjin Li" },
+]
+keywords = [
+  "diffusion-mri",
+  "dmri",
+  "neuroimaging",
+  "dti",
+  "dki",
+  "free-water",
+  "noddi",
+  "tractography",
+  "cortical-surface",
+  "connectome",
+  "parallel-scheduling",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Medical Science Apps.",
+  "Topic :: Scientific/Engineering :: Image Processing",
+]
+dependencies = [
+  "numpy>=1.24",
+  "scipy>=1.10",
+  "nibabel>=5.0",
+  "pynrrd>=1.0",
+  "SimpleITK>=2.3",
+  "dipy>=1.9,<1.12; python_version < '3.11'",
+  "dipy>=1.9; python_version >= '3.11'",
+  "vtk>=9.2",
+  "scikit-image>=0.21",
+  "scikit-learn>=1.3",
+  "pandas>=2.0",
+  "matplotlib>=3.7",
+  "trimesh>=4.0",
+  "rtree>=1.0",
+  "joblib>=1.3",
+  "packaging>=23.0",
+  "PyYAML>=6.0",
+  "psutil>=5.9",
+]
+
+[project.optional-dependencies]
+dl = [
+  "torch>=2.2",
+  "torchvision>=0.17",
+]
+noddi = [
+  "dmri-amico>=2.0",
+  "cvxpy>=1.4",
+]
+dicom = [
+  "dcm2niix>=1.0",
+]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.4",
+]
+
+[project.urls]
+Homepage = "https://github.com/ChengjinLii/DSpace"
+Repository = "https://github.com/ChengjinLii/DSpace"
+Issues = "https://github.com/ChengjinLii/DSpace/issues"
+Upstream = "https://github.com/NeuroDMRI/SlicerDSpace"
+
+[project.scripts]
+dspace = "shared.run_subject_pipeline_cli:main"
+dspace-batch = "scripts.run_batch_pipeline:main"
+dspace-roi = "scripts.run_roi_tractography:main"
+dspace-prepare-inputs = "scripts.prepare_inputs:main"
+dspace-autotune = "scripts.autotune_batch:main"
+dspace-download-models = "scripts.download_model_assets:main"
+dspace-check-env = "scripts.check_environment:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = [
+  "shared*",
+  "preprocessing*",
+  "anatomy*",
+  "microstructure*",
+  "tractography*",
+  "connectome*",
+  "scripts*",
+]
+
+[tool.setuptools.package-data]
+"*" = [
+  "*.json",
+  "*.qry",
+  "*.txt",
+  "*.md",
+  "*.sh",
+  "*.conf",
+  "*.cpp",
+  "*.npz",
+  "*.so",
+  "*.dll",
+  "*.dylib",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
