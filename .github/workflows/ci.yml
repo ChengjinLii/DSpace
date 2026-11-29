@@ -37,4 +37,20 @@ jobs:
           dspace-check-env --help > /dev/null
 
       - name: Run standalone verification test suite
-        run: pytest -v tests/
+        run: |
+          set +e
+          pytest -v --tb=short --junitxml=pytest-report.xml tests/
+          rc=$?
+          if [ "$rc" -ne 0 ] && [ -f pytest-report.xml ]; then
+            python -c "
+          import xml.etree.ElementTree as ET
+          root = ET.parse('pytest-report.xml').getroot()
+          for tc in root.iter('testcase'):
+              for tag in ('failure', 'error'):
+                  node = tc.find(tag)
+                  if node is not None:
+                      msg = (node.attrib.get('message', '') or (node.text or '')).splitlines()[0][:240]
+                      print(f'::error title={tc.attrib.get(\"classname\")}.{tc.attrib.get(\"name\")}::{msg}')
+          "
+          fi
+          exit "$rc"

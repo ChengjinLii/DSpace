@@ -28,7 +28,7 @@ from pathlib import Path
 from shared.cohort_schedule import stage_admission
 for name, gpu in [('inference',True),('fit',False)]:
     with stage_admission(name, gpu=gpu):
-        time.sleep(.18)
+        time.sleep(.35)
 Path(os.environ['RESULT']).write_text(json.dumps({'value': sum(i*i for i in range(100))}))
 '''
 
