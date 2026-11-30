@@ -132,6 +132,18 @@ class MKCurveQROptimizationTests(unittest.TestCase):
             for key in actual[3]:
                 np.testing.assert_array_equal(actual[3][key], expected[3][key])
 
+    def test_ols_initial_matches_public_solver_values_and_memory_layout(self):
+        signals, design = self.case()
+        _, scaled = tensor._design_setup(design)
+        logs = np.log(np.maximum(signals, np.finfo(float).eps))
+        with patch.object(tensor, '_DIRECT_GELSY', False):
+            expected = tensor._ols_initial(scaled, logs)
+        with patch.object(tensor, '_DIRECT_GELSY', True):
+            actual = tensor._ols_initial(scaled, logs)
+        np.testing.assert_array_equal(actual, expected)
+        self.assertEqual(actual.flags.c_contiguous, expected.flags.c_contiguous)
+        self.assertEqual(actual.strides, expected.strides)
+
 
 if __name__ == '__main__':
     unittest.main()

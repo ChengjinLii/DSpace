@@ -18,10 +18,27 @@ from scipy.linalg.blas import dtrsm
 from scipy.linalg.lapack import dgelsy, dgelsy_lwork, dgeqp3, dormqr
 
 
+def _scipy_major_minor():
+    parts = scipy.__version__.split('.')[:2]
+    nums = []
+    for part in parts:
+        digits = ''.join(ch for ch in part if ch.isdigit())
+        if not digits:
+            return (0, 0)
+        nums.append(int(digits))
+    return tuple(nums) if len(nums) == 2 else (0, 0)
+
+
+_SCIPY_MAJOR_MINOR = _scipy_major_minor()
 # These SciPy families have paired wrapper/direct-driver regression evidence.
 # Unknown releases retain their public solver, not a guessed ABI/threshold.
-_DIRECT_GELSY = (tuple(scipy.__version__.split('.')[:2]) in {('1', '13'), ('1', '17')}
+_DIRECT_GELSY = (_SCIPY_MAJOR_MINOR in {(1, 13), (1, 17)}
                  or scipy.__version__ == '1.18.1')
+# SciPy >= 1.18 moved scipy.linalg.lstsq to _batched_linalg._lstsq, returning
+# C-contiguous (columns, nrhs) arrays instead of Fortran-strided (rows, nrhs) slices.
+# Matching the public solver's memory layout preserves exact BLAS dgemm kernel parity
+# in ``scaled @ initial`` across AVX2 and AVX-512 OpenBLAS small-matrix paths.
+_LSTSQ_RETURNS_C_ORDER = _SCIPY_MAJOR_MINOR >= (1, 18)
 
 
 def _design_setup(design):
@@ -91,6 +108,10 @@ def _ols_initial(scaled, logs):
     if info != 0:
         return lstsq(scaled, logs.T, lapack_driver="gelsy")[0]
     solved = dtrsm(1.0, r_upper, qtb[:columns], side=0, lower=0, trans_a=0, diag=0)
+    if _LSTSQ_RETURNS_C_ORDER:
+        initial = np.empty((columns, nrhs), dtype=np.float64, order="C")
+        initial[jpvt - 1] = solved
+        return initial
     b_full = np.empty((rows, nrhs), dtype=np.float64, order="F")
     b_full[jpvt - 1] = solved
     return b_full[:columns]
