@@ -17,7 +17,9 @@ class MKCurveQROptimizationTests(unittest.TestCase):
 
     def setUp(self):
         tensor._cached_design_setup.cache_clear()
+        tensor._cached_ols_qr.cache_clear()
         tensor._gelsy_workspace.cache_clear()
+        tensor._gelsy_workspace_nrhs.cache_clear()
 
     def case(self):
         case = synthetic_case(noisy=True)

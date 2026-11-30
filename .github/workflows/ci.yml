@@ -16,10 +16,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -37,7 +37,12 @@ jobs:
           dspace-check-env --help > /dev/null
 
       - name: Run standalone verification test suite
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
         run: |
+          python -c "import platform, numpy, scipy; print('env:', platform.platform(), platform.machine(), 'numpy', numpy.__version__, 'scipy', scipy.__version__)"
           set +e
           pytest -v --tb=short --junitxml=pytest-report.xml tests/
           rc=$?
@@ -49,7 +54,9 @@ jobs:
               for tag in ('failure', 'error'):
                   node = tc.find(tag)
                   if node is not None:
-                      msg = (node.attrib.get('message', '') or (node.text or '')).splitlines()[0][:240]
+                      raw = (node.attrib.get('message', '') or '') + '\n' + (node.text or '')
+                      lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+                      msg = ' | '.join(lines)[:600]
                       print(f'::error title={tc.attrib.get(\"classname\")}.{tc.attrib.get(\"name\")}::{msg}')
           "
           fi
