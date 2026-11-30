@@ -3,6 +3,7 @@ numpy>=1.24
 scipy>=1.10
 nibabel>=5.0
 pynrrd>=1.0
+pydicom>=2.4
 SimpleITK>=2.3
 dipy>=1.9,<1.12; python_version < '3.11'
 dipy>=1.9; python_version >= '3.11'

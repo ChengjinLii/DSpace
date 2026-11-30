@@ -500,6 +500,32 @@ class PurePythonQCAndDoctorTests(unittest.TestCase):
         self.assertEqual(payload["targets"], ["microstructure"])
         self.assertEqual(payload["summary"]["blocker_count"], 0)
 
+    def test_dicom_series_scan_with_pydicom(self) -> None:
+        from pydicom.dataset import FileDataset, FileMetaDataset
+        from pydicom.uid import ExplicitVRLittleEndian, MRImageStorage, generate_uid
+        from shared.dicom_input import scan_series
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dicom_dir = Path(tmp) / "se005"
+            dicom_dir.mkdir(parents=True, exist_ok=True)
+            series_uid = generate_uid()
+            file_meta = FileMetaDataset()
+            file_meta.MediaStorageSOPClassUID = MRImageStorage
+            file_meta.MediaStorageSOPInstanceUID = generate_uid()
+            file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
+            ds = FileDataset(str(dicom_dir / "IM0001.dcm"), {}, file_meta=file_meta, preamble=b"\x00" * 128)
+            ds.SOPClassUID = MRImageStorage
+            ds.SOPInstanceUID = file_meta.MediaStorageSOPInstanceUID
+            ds.SeriesInstanceUID = series_uid
+            ds.SeriesDescription = "ep2d_diff_dwi"
+            ds.SeriesNumber = 5
+            ds.save_as(str(dicom_dir / "IM0001.dcm"))
+
+            found = scan_series(dicom_dir)
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0]["uid"], series_uid)
+            self.assertEqual(found[0]["description"], "ep2d_diff_dwi")
+
 
 class EndToEndStandaloneExecutionTests(unittest.TestCase):
     """Run real single-subject and adaptive cohort batch pipelines end-to-end in plain Python."""
