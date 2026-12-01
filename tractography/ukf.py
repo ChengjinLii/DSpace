@@ -1538,7 +1538,17 @@ def run_ukf(
     started = time.monotonic()
     env = ukf_gpu_process_environment(merged_startup_environment(build_cli_environment(str(binary))), binary)
     schema, xml, probe_code = inspect_schema(binary, env)
-    use_gpu, gpu_device, gpu_precision = resolve_ukf_gpu_dispatch(device, gpu_opts, schema, binary)
+    from shared.cohort_io import gpu_guard_allows_gpu
+    from shared.cohort_schedule import stage_allows_gpu
+
+    has_gpu_admission = stage_allows_gpu() and gpu_guard_allows_gpu()
+    dispatch_device = device
+    if not has_gpu_admission and _normalize_ukf_device_request(device) == "auto" and gpu_opts.get("useGPU") is not True:
+        # A fresh runtime probe must not turn a CPU reservation into an unaccounted GPU launch.
+        dispatch_device = "cpu"
+    use_gpu, gpu_device, gpu_precision = resolve_ukf_gpu_dispatch(dispatch_device, gpu_opts, schema, binary)
+    if use_gpu and not has_gpu_admission:
+        raise RuntimeError("UKF requested CUDA without a reserved cohort GPU slot")
     build_command(
         binary,
         "DWI.nrrd",

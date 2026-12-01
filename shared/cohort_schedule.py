@@ -25,6 +25,12 @@ def cohort_active():
     return bool(os.environ.get(ENV))
 
 
+def stage_allows_gpu():
+    """Check the active stage's reservation, if this process holds one."""
+    row = _reservation.get()
+    return row is None or bool(row['gpu'])
+
+
 def mark_reused(stage):
     row = _reservation.get()
     if row is not None and row['stage'] == stage:

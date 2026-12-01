@@ -98,6 +98,7 @@ include-package-data = true
 where = ["."]
 include = [
   "shared*",
+  "models",
   "preprocessing*",
   "anatomy*",
   "microstructure*",

@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -26,9 +27,10 @@ def _parse_smi_float(value: object) -> float | None:
     }:
         return None
     try:
-        return float(text)
+        number = float(text)
     except ValueError:
         return None
+    return number if math.isfinite(number) else None
 
 
 def gpu_sample(pids, executable=None):

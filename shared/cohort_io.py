@@ -1,6 +1,7 @@
 """Short I/O permits, independent of a model's longer CPU/RAM reservation."""
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from shared.cohort_schedule import ENV, _alive
 
 
 GPU_ENV = 'SLICERDSPACE_COHORT_GPU_GUARD'
+_gpu_guard = ContextVar('cohort_active_gpu_guard', default=None)
 
 
 @contextmanager
@@ -63,6 +65,22 @@ def io_admission(phase):
     return _admission(phase, os.environ.get(ENV), 'io')
 
 
+def gpu_guard_allows_gpu():
+    folder = os.environ.get(GPU_ENV)
+    return not folder or _gpu_guard.get() == Path(folder).resolve()
+
+
+@contextmanager
 def gpu_admission(phase, requested):
     # Optional independent gate also applies to subject-level benchmark arms.
-    return _admission(phase, os.environ.get(GPU_ENV) if requested else None, 'gpu')
+    folder = os.environ.get(GPU_ENV) if requested else None
+    if not folder or gpu_guard_allows_gpu():
+        yield
+        return
+    folder = Path(folder).resolve()
+    with _admission(phase, folder, 'gpu'):
+        token = _gpu_guard.set(folder)
+        try:
+            yield
+        finally:
+            _gpu_guard.reset(token)

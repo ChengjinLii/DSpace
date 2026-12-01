@@ -1190,12 +1190,18 @@ def _compute_free_water_maps_impl(
         and getattr(type(fw_model), "fit", None) is _ORIG_FW_FIT
         and "fit" not in fw_model.__dict__
     )
-    resolved_fw_device = _resolve_fw_device(config.free_water_device) if use_batch_wls else "cpu"
+    requested_fw_device = str(config.free_water_device or "auto").strip().lower()
+    resolved_fw_device = _resolve_fw_device(requested_fw_device) if use_batch_wls else "cpu"
+    slab_device = resolved_fw_device
+    fitted_devices: set[str] = set()
+    fw_explicit_cuda = requested_fw_device == "cuda" or requested_fw_device.startswith("cuda:")
     if use_batch_wls:
         fit_implementation = {
             **fit_implementation,
             "batched_wls": True,
             "device": resolved_fw_device,
+            "requested_device": requested_fw_device,
+            "resolved_device": resolved_fw_device,
         }
     _emit(f"[Microstructure] Free Water dispatch: {fit_implementation}", log)
 
@@ -1283,9 +1289,20 @@ def _compute_free_water_maps_impl(
         data_chunk = np.asarray(dwi_img.dataobj[:, :, z_start:z_stop, :], dtype=np.float32)
         voxel_signals = data_chunk.reshape(-1, gradient_count)[mask_chunk.reshape(-1)]
         if use_batch_wls:
-            fw_req_raw = str(getattr(config, "free_water_device", "auto") or "auto").strip().lower()
-            fw_explicit_cuda = fw_req_raw == "cuda" or fw_req_raw.startswith("cuda:")
-            fit, _ = wls_batch_fit(fw_model, voxel_signals, device=resolved_fw_device, explicit_cuda=fw_explicit_cuda)
+            fit, fitted_device = wls_batch_fit(
+                fw_model, voxel_signals, device=slab_device, explicit_cuda=fw_explicit_cuda
+            )
+            if fitted_device == "mixed":
+                fitted_devices.update((slab_device, "cpu"))
+            else:
+                fitted_devices.add("cpu" if fitted_device == "dipy_fallback" else fitted_device)
+            if not fw_explicit_cuda and slab_device.startswith("cuda") and "cpu" in fitted_devices:
+                fit_implementation["device_fallback"] = True
+                fit_implementation["fallback_from"] = slab_device
+                _emit(f"[Microstructure] Free Water fell back from {slab_device} to CPU.", log)
+                slab_device = "cpu"
+            fit_implementation["devices_used"] = sorted(fitted_devices)
+            fit_implementation["device"] = "mixed" if len(fitted_devices) > 1 else next(iter(fitted_devices))
         else:
             fit_kwargs: dict[str, object] = {"engine": engine}
             if n_jobs is not None:

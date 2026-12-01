@@ -36,6 +36,13 @@ jobs:
           dspace-prepare-inputs --help > /dev/null
           dspace-check-env --help > /dev/null
 
+      - name: Verify model manifests in the installed wheel
+        run: |
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/dspace-wheel" .
+          python -m zipfile -e "$RUNNER_TEMP"/dspace-wheel/*.whl "$RUNNER_TEMP/dspace-installed"
+          cd "$RUNNER_TEMP/dspace-installed"
+          python -c 'from scripts.download_model_assets import main; from shared.optional_assets import MANIFEST; assert MANIFEST.is_file(); raise SystemExit(main(["--print-plan"]))' > /dev/null
+
       - name: Run standalone verification test suite
         env:
           OPENBLAS_NUM_THREADS: "1"

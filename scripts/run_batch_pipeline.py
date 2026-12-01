@@ -15,6 +15,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid4
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -690,8 +691,12 @@ def main(argv: list[str] | None = None) -> int:
         ids[subject.subject_id] = subject.subject_root
 
     output_base = args.output_root.expanduser().resolve() if args.output_root else args.batch_root.expanduser().resolve() / "batch_outputs"
-    manifest_path = args.manifest or output_base / "00_batch_metadata" / f"batch_{time.strftime('%Y%m%d_%H%M%S')}.json"
-    log_dir = args.log_dir.expanduser().resolve() if args.log_dir else manifest_path.expanduser().resolve().parent / "logs"
+    batch_id = uuid4().hex[:12]
+    manifest_path = args.manifest or output_base / "00_batch_metadata" / f"batch_{time.strftime('%Y%m%d_%H%M%S')}_{batch_id}.json"
+    if args.log_dir:
+        log_dir = args.log_dir.expanduser().resolve()
+    else:
+        log_dir = manifest_path.expanduser().resolve().parent / "logs" / batch_id
 
     runnable_subjects = [subject for subject in subjects if subject.mode != "missing"]
     if args.subject_limit is not None:
@@ -797,7 +802,6 @@ def main(argv: list[str] | None = None) -> int:
     schedule_dir, child_environment = None, None
     if resource_mode:
         from shared.cohort_schedule import create_schedule, ENV
-        from uuid import uuid4
         try:
             schedule_dir = create_schedule(manifest_path.parent / ('schedule_' + uuid4().hex),
                 **{key: resource_plan[key] for key in ('cpu_budget', 'memory_gb', 'stage_cpus',

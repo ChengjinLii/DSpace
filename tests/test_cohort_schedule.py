@@ -9,7 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from unittest.mock import Mock
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from io import StringIO
 from types import SimpleNamespace
 
 from shared.cohort_schedule import ENV, create_schedule, stage_admission, scheduled_stage
@@ -69,6 +70,55 @@ class CohortScheduleTests(unittest.TestCase):
             self.assertEqual(state, dict(active=[], waiting=[]))
             rows = [json.loads(line) for line in (folder / 'events.jsonl').read_text().splitlines()]
             self.assertEqual([row['event'] for row in rows], ['queued', 'started', 'failed'])
+
+    def test_nested_gpu_stages_share_the_single_benchmark_permit(self):
+        from shared.cohort_io import GPU_ENV, gpu_admission, gpu_guard_allows_gpu
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {GPU_ENV: tmp}):
+            with patch('shared.cohort_io._admission', return_value=nullcontext()) as admission:
+                with gpu_admission('preprocessing', True):
+                    with gpu_admission('brain_mask', True):
+                        self.assertTrue(gpu_guard_allows_gpu())
+                admission.assert_called_once_with('preprocessing', Path(tmp).resolve(), 'gpu')
+                self.assertFalse(gpu_guard_allows_gpu())
+
+    def test_non_finite_gpu_values_keep_other_sample_fields(self):
+        from shared.cohort_telemetry import gpu_sample
+
+        replies = [subprocess.CompletedProcess([], 0, 'GPU-test, NaN, 4000\n'),
+                   subprocess.CompletedProcess([], 0, '123, Inf, GPU-test\n')]
+        with patch('shared.cohort_telemetry.subprocess.run', side_effect=replies):
+            row = gpu_sample({123}, executable='nvidia-smi')
+        self.assertIsNone(row['owned_vram_mib'])
+        self.assertIsNone(row['devices'][0]['utilization_percent'])
+        self.assertEqual(row['devices'][0]['used_mib'], 4000)
+        json.dumps(row, allow_nan=False)
+
+    def test_batch_manifests_and_logs_are_distinct_within_the_same_second(self):
+        from scripts import run_batch_pipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inputs = root / 'subjects' / 'sub-01' / 'input'
+            inputs.mkdir(parents=True)
+            for name in ('data.nii.gz', 'bvals', 'bvecs', 'nodif_brain_mask.nii.gz'):
+                (inputs / name).touch()
+            pipeline = root / 'fixture.py'
+            args = ['--batch-root', str(root / 'subjects'), '--output-root', str(root / 'out'),
+                    '--pipeline-script', str(pipeline), '--python-executable', sys.executable,
+                    '--targets', 'validation', '--execute', '--jobs', '1']
+            reports = []
+            with patch.object(run_batch_pipeline.time, 'strftime', return_value='20261201_045000'):
+                for message in ('first', 'second'):
+                    pipeline.write_text(f'print({message!r})\n', encoding='utf-8')
+                    with redirect_stdout(StringIO()), redirect_stderr(StringIO()) as stderr:
+                        self.assertEqual(run_batch_pipeline.main(args), 0)
+                    reports.append(Path(stderr.getvalue().splitlines()[-1]))
+            self.assertNotEqual(*reports)
+            for report, message in zip(reports, ('first', 'second')):
+                record = json.loads(report.read_text(encoding='utf-8'))
+                log = Path(record['results'][0]['stdout_log'])
+                self.assertEqual(log.read_text(encoding='utf-8').strip(), message)
 
     def test_gpu_stage_releases_unused_allocator_blocks_only_on_used_devices(self):
         with tempfile.TemporaryDirectory() as tmp:

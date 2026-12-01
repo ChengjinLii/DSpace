@@ -248,6 +248,27 @@ def is_cuda_oom(exc: BaseException) -> bool:
 is_gpu_oom = is_cuda_oom
 
 
+def is_cuda_tdr_or_launch_timeout(exc: BaseException) -> bool:
+    """Identify a CUDA timeout or device reset that can require a fresh CPU fit."""
+    message = str(exc).lower()
+    markers = (
+        "cudaerrorlaunchtimeout",
+        "launch timed out",
+        "unspecified launch failure",
+        "cudaerrorlaunchfailure",
+        "cudaerrordevicelost",
+        "cuda error: device-lost",
+        "device lost",
+        "cudaerrordrivershuttingdown",
+        "driver shutting down",
+    )
+    return (
+        any(marker in message for marker in markers)
+        or ("wddm" in message and any(marker in message for marker in ("tdr", "timeout", "reset")))
+        or ("tdr" in message and any(marker in message for marker in ("cuda", "timeout", "gpu")))
+    )
+
+
 def empty_gpu_cache_safely() -> None:
     """Synchronize/release cached GPU allocator blocks on initialized CUDA or MPS backends."""
     try:

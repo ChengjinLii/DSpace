@@ -1,16 +1,75 @@
 """The diagonal-free adapter must not change author parameters or edge cases."""
 
+import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from dipy.reconst import fwdti
+import nibabel as nib
 import numpy as np
 
-from microstructure.freewater_wls import wls_iter
+from microstructure.freewater_wls import wls_batch_fit, wls_iter
+from microstructure.pipeline import MicrostructureConfig, _compute_free_water_maps, _output_paths
+from shared.pipeline import RawInputBundle
 from tests import test_freewater_dispatch as fixtures
 
 
 class FreeWaterWLSOptimizationTests(unittest.TestCase):
+    def test_auto_gpu_failure_records_the_device_that_produced_the_maps(self):
+        model, _, signals = fixtures.FreeWaterDispatchTests().case("WLS")
+        dwi = signals[:4].astype(np.float32).reshape((2, 1, 2, -1))
+        affine = np.diag([-1, 1, 1, 1])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = RawInputBundle(
+                subject_root=root, subject_id="subject", input_dir=root,
+                dwi_path=root / "dwi.nii.gz", bval_path=root / "dwi.bval",
+                bvec_path=root / "dwi.bvec", mask_path=root / "mask.nii.gz",
+            )
+            nib.save(nib.Nifti1Image(dwi, affine), bundle.dwi_path)
+            nib.save(nib.Nifti1Image(np.ones(dwi.shape[:3], dtype=np.uint8), affine), bundle.mask_path)
+            np.savetxt(bundle.bval_path, model.gtab.bvals[None])
+            np.savetxt(bundle.bvec_path, model.gtab.bvecs.T)
+
+            def run(device, name):
+                config = MicrostructureConfig(
+                    "subject", bundle, None, root / name,
+                    free_water_device=device, free_water_chunk_size=1,
+                )
+                paths = _output_paths(config.subject_id, config.output_dir)
+                _compute_free_water_maps(config=config, paths=paths)
+                return paths
+
+            reference = run("cpu", "reference")
+            for backend_error in ("CUDA out of memory", "CUDA error: launch timed out and was terminated"):
+                with self.subTest(backend_error=backend_error):
+                    def fail_cuda(*args, **kwargs):
+                        raise RuntimeError(backend_error)
+
+                    fake_torch = SimpleNamespace(
+                        cuda=SimpleNamespace(is_available=lambda: True), float64=np.float64,
+                        device=lambda name: name, as_tensor=fail_cuda,
+                    )
+                    with patch.dict(sys.modules, {"torch": fake_torch}):
+                        paths = run("auto", "auto")
+                        with self.assertRaisesRegex(RuntimeError, backend_error):
+                            wls_batch_fit(model, signals, device="cuda:0")
+
+                    record = json.loads(paths["free_water_qc"].read_text(encoding="utf-8"))["fit_implementation"]
+                    self.assertEqual(record["device"], "cpu")
+                    self.assertEqual(record["devices_used"], ["cpu"])
+                    self.assertEqual(record["requested_device"], "auto")
+                    self.assertTrue(record["resolved_device"].startswith("cuda"))
+                    self.assertEqual(record["resolved_device"], record["fallback_from"])
+                    self.assertTrue(record["device_fallback"])
+                    np.testing.assert_array_equal(
+                        nib.load(paths["fwf"]).get_fdata(), nib.load(reference["fwf"]).get_fdata()
+                    )
+
     def test_layout_dtype_and_refinement_options_match_author(self):
         author, _, signals = fixtures.FreeWaterDispatchTests().case('WLS')
         design = author.design_matrix

@@ -185,7 +185,7 @@ def wls_batch_fit(model, signals, *, device: str = "cpu", explicit_cuda: bool | 
 
     fast_indices = np.flatnonzero(valid_fast)
     if len(fast_indices) == 0:
-        return fwdti.FreeWaterTensorFit(model, out), resolved_device
+        return fwdti.FreeWaterTensorFit(model, out), "cpu"
 
     if explicit_cuda is None:
         req_dev = str(device or "auto").strip().lower()
@@ -196,6 +196,7 @@ def wls_batch_fit(model, signals, *, device: str = "cpu", explicit_cuda: bool | 
             adaptive_cuda_scaled_batch,
             empty_cuda_cache_safely,
             is_cuda_oom,
+            is_cuda_tdr_or_launch_timeout,
             run_cuda_chunked_with_oom_fallback,
         )
 
@@ -311,21 +312,22 @@ def wls_batch_fit(model, signals, *, device: str = "cpu", explicit_cuda: bool | 
                 out[ids] = sub_out
 
             def _cpu_fw_fallback(start: int, stop: int) -> None:
-                nonlocal resolved_device
                 ids = fast_indices[start:stop]
                 cpu_fit, _ = wls_batch_fit(model, signals[ids], device="cpu")
                 out[ids] = np.asarray(cpu_fit.model_params)
-                resolved_device = "cpu"
 
-            run_cuda_chunked_with_oom_fallback(
+            stats = run_cuda_chunked_with_oom_fallback(
                 len(fast_indices),
                 batch_size,
                 _cuda_fw_step,
                 min_chunk=128,
                 cpu_fallback_fn=None if explicit_cuda else _cpu_fw_fallback,
             )
-        except BaseException as exc:
-            if explicit_cuda or not is_cuda_oom(exc):
+            fallback_voxels = stats["cpu_fallback_items"]
+            if fallback_voxels:
+                resolved_device = "cpu" if fallback_voxels == len(fast_indices) else "mixed"
+        except Exception as exc:
+            if explicit_cuda or not (is_cuda_oom(exc) or is_cuda_tdr_or_launch_timeout(exc)):
                 raise
             del W_t, W_eq, fwsig_t, fs0_1d
             W_t = W_eq = fwsig_t = fs0_1d = None

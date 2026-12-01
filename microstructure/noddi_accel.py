@@ -820,30 +820,6 @@ def _fit_noddi_cpu(
     return estimates, rmse, nrmse
 
 
-def _is_cuda_tdr_or_launch_timeout(exc: BaseException) -> bool:
-    """Return True when ``exc`` indicates a Windows WDDM TDR reset or CUDA launch timeout / device loss."""
-    msg = str(exc).lower()
-    markers = (
-        "cudaerrorlaunchtimeout",
-        "the launch timed out and was terminated",
-        "launch timed out",
-        "unspecified launch failure",
-        "cudaerrorlaunchfailure",
-        "cudaerrordevicelost",
-        "cuda error: device-lost",
-        "device lost",
-        "cudaerrordrivershuttingdown",
-        "driver shutting down",
-    )
-    if any(tok in msg for tok in markers):
-        return True
-    if "wddm" in msg and ("tdr" in msg or "timeout" in msg or "reset" in msg):
-        return True
-    if "tdr" in msg and ("cuda" in msg or "timeout" in msg or "gpu" in msg):
-        return True
-    return False
-
-
 def _fit_noddi_cuda(
     *,
     y: np.ndarray,
@@ -882,6 +858,7 @@ def _fit_noddi_cuda(
         adaptive_cuda_scaled_batch,
         empty_cuda_cache_safely,
         is_cuda_oom,
+        is_cuda_tdr_or_launch_timeout,
         run_cuda_chunked_with_oom_fallback,
     )
 
@@ -1039,7 +1016,7 @@ def _fit_noddi_cuda(
         nrmse[order] = nrmse_sorted
     except BaseException as exc:
         is_oom = is_cuda_oom(exc)
-        is_tdr = _is_cuda_tdr_or_launch_timeout(exc)
+        is_tdr = is_cuda_tdr_or_launch_timeout(exc)
         if not (is_oom or is_tdr):
             raise
         if explicit_cuda:
