@@ -38,7 +38,10 @@ jobs:
 
       - name: Verify model manifests in the installed wheel
         run: |
-          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/dspace-wheel" .
+          wheel_source="$RUNNER_TEMP/dspace-wheel-source"
+          mkdir -p "$wheel_source"
+          git archive HEAD | tar -xf - -C "$wheel_source"
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/dspace-wheel" "$wheel_source"
           python -m zipfile -e "$RUNNER_TEMP"/dspace-wheel/*.whl "$RUNNER_TEMP/dspace-installed"
           cd "$RUNNER_TEMP/dspace-installed"
           python -c 'from scripts.download_model_assets import main; from shared.optional_assets import MANIFEST; assert MANIFEST.is_file(); raise SystemExit(main(["--print-plan"]))' > /dev/null
