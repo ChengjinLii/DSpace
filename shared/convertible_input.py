@@ -43,13 +43,13 @@ def _matching_sidecars(nifti_path: Path) -> dict[str, Path]:
             extra["metadata_path"] = candidate
             break
     mask_candidates = [
-        "nodif_brain_mask.nii.gz",
         f"{stem}_mask.nii.gz",
         f"{stem}_brain_mask.nii.gz",
     ]
     if stem.lower().endswith("_dwi") and len(stem) > 4:
         prefix = stem[:-4]
         mask_candidates.extend([f"{prefix}_mask.nii.gz", f"{prefix}_brain_mask.nii.gz"])
+    mask_candidates.append("nodif_brain_mask.nii.gz")
     for mask_name in mask_candidates:
         candidate = folder / mask_name
         if candidate.is_file() and candidate.resolve() != nifti_path.resolve():

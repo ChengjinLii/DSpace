@@ -33,6 +33,7 @@ class BatchSubject:
     subject_root: Path
     source: str
     mode: str
+    source_file: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -95,17 +96,23 @@ def _arrange_subject_input(subject_dir: Path, mode: str, *, target_subject_root:
 
 def _parse_subject_list(path: Path, batch_root: Path) -> list[Path]:
     candidates: list[Path] = []
-    for raw_line in path.expanduser().read_text(encoding="utf-8").splitlines():
+    for raw_line in path.expanduser().read_text(encoding="utf-8-sig").splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        parts = [part.strip() for part in line.replace(",", " ").split() if part.strip()]
-        if not parts:
-            continue
-        value = parts[-1]
-        candidate = Path(value).expanduser()
-        if not candidate.is_absolute():
-            candidate = batch_root / candidate
+        candidate = batch_root / Path(line).expanduser()
+        if not candidate.exists():
+            # Older lists can prefix a path with a label. Only interpret a
+            # second field when the delimiter or the path is unambiguous.
+            for separator in ("\t", ",", " "):
+                label, delim, value = line.partition(separator)
+                if not delim or not value.strip():
+                    continue
+                field = Path(value.strip()).expanduser()
+                if (separator == "\t" or field.is_absolute() or label.strip() == field.name
+                        or (len(field.parts) > 1 and (batch_root / field).exists())):
+                    candidate = batch_root / field
+                    break
         candidates.append(candidate)
     return candidates
 
@@ -271,7 +278,8 @@ def discover_subjects(
         else:
             key = ("root", subject_root)
         accepted.append((len(subjects), candidate, key))
-        subjects.append(BatchSubject(subject_id, subject_root, source, mode))
+        source_file = candidate if file_is_input and mode in {"nifti", "nrrd"} else None
+        subjects.append(BatchSubject(subject_id, subject_root, source, mode, source_file))
         if not subject_list and inspected["mode"] != "legacy_registered":
             nested_roots.append(subjects[-1])
 
@@ -334,7 +342,7 @@ def build_subject_command(
         str(python_executable.expanduser()),
         str(pipeline_script.expanduser()),
         "--subject-root",
-        subject.subject_root.as_posix(),
+        (subject.source_file or subject.subject_root).as_posix(),
         "--subject-id",
         subject.subject_id,
         "--run-name",
@@ -556,15 +564,15 @@ def _run_subject(command: list[str], subject: BatchSubject, log_dir: Path, *, en
             state = task['status']
             task_counts[state] = task_counts.get(state, 0) + 1
         run_status = record['status']
-        if any(task_counts.get(state) for state in ('failed', 'partial_failed')):
+        if run_status == 'failed' or any(task_counts.get(state) for state in ('failed', 'partial_failed')):
             run_status = 'failed'
-        elif task_counts.get('cancelled'):
+        elif run_status == 'cancelled' or task_counts.get('cancelled'):
             run_status = 'cancelled'
+        elif any(task_counts.get(state) for state in ('running', 'pending', 'will_run')) or (
+                '--execute' in command and (run_status == 'planned' or task_counts.get('planned'))):
+            run_status = 'unknown'
         elif task_counts.get('blocked'):
             run_status = 'completed_with_blocks'
-        elif any(task_counts.get(state) for state in ('running', 'pending', 'will_run')) or (
-                '--execute' in command and task_counts.get('planned')):
-            run_status = 'unknown'
         if completed.returncode:
             run_status = 'cancelled' if run_status == 'cancelled' else 'failed'
         manifest_path = child_manifest
@@ -623,8 +631,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--batch-root", required=True, type=Path, help="Directory containing one subdirectory per subject.")
     parser.add_argument("--subject-glob", default="*", help="Glob used under --batch-root when --subject-list is omitted.")
-    parser.add_argument("--subject-list", type=Path, help=("Optional text file. Each line is a subject folder (absolute or relative to --batch-root) or a subject ID. "
-                              "An entry with no input of its own is looked up as <batch-root>/<entry name>."))
+    parser.add_argument("--subject-list", type=Path, help=(
+        "Each line is a subject folder (absolute or relative to --batch-root) or a subject ID. "
+        "A NIfTI or NRRD file path is also accepted. Spaces in names are preserved. "
+        "An entry with no input of its own is looked up as <batch-root>/<entry name>. "
+        "File inputs default to separate workspaces under <batch-root>/batch_outputs."))
     parser.add_argument('--subject-limit', type=_parse_jobs, help='Process the first N eligible subjects; default: all.')
     parser.add_argument("--output-root", type=Path, help="Batch output root. Each subject writes under <output-root>/<subject-id>/{input,preprocessed,cache,outputs}.")
     parser.add_argument("--run-name", default="Test1", help="Run name forwarded to each subject. Defaults to Test1.")
@@ -694,11 +705,13 @@ def main(argv: list[str] | None = None) -> int:
     for item in skipped:
         _emit(f"[Batch] Skipped {item['subject_id']}: {item['reason']}")
 
-    ids: dict[str, Path] = {}
+    ids: dict[Path, Path] = {}
     for subject in subjects:
-        if subject.subject_id in ids:
-            parser.error(f"Duplicate subject ID {subject.subject_id!r}: {ids[subject.subject_id]} and {subject.subject_root}")
-        ids[subject.subject_id] = subject.subject_root
+        key = Path(subject.subject_id)
+        source = subject.source_file or subject.subject_root
+        if key in ids:
+            parser.error(f"Duplicate subject ID {subject.subject_id!r}: {ids[key]} and {source}")
+        ids[key] = source
 
     output_base = args.output_root.expanduser().resolve() if args.output_root else args.batch_root.expanduser().resolve() / "batch_outputs"
     batch_id = uuid4().hex[:12]
@@ -754,7 +767,7 @@ def main(argv: list[str] | None = None) -> int:
                     '--cpu-budget', str(resource_plan['cpu_budget']), '--memory-gb', str(resource_plan['memory_gb']),
                     '--jobs', str(args.jobs)]
                 for subject in runnable_subjects[:3]:
-                    command += ['--subject-root', str(subject.subject_root)]
+                    command += ['--subject-root', str(subject.source_file or subject.subject_root)]
                 command += ['--', *forwarded_args]
                 subprocess.run(command, check=True)
                 resource_plan = plan_cohort(runnable_subjects, forwarded_args, jobs=args.jobs,
@@ -786,7 +799,7 @@ def main(argv: list[str] | None = None) -> int:
                 subject,
                 pipeline_script=args.pipeline_script,
                 python_executable=args.python_executable,
-                output_root=output_base if args.output_root else None,
+                output_root=output_base if args.output_root or subject.source_file else None,
                 run_name=args.run_name,
                 execute=bool(args.execute),
                 forwarded_args=[*forwarded_args, *(resource_plan or {}).get('subject_arguments', {}).get(subject.subject_id, [])],
@@ -795,18 +808,7 @@ def main(argv: list[str] | None = None) -> int:
         for subject in runnable_subjects
     ]
 
-    planned_commands = [
-        build_subject_command(
-            subject,
-            pipeline_script=args.pipeline_script,
-            python_executable=args.python_executable,
-            output_root=output_base if args.output_root else None,
-            run_name=args.run_name,
-            execute=bool(args.execute),
-            forwarded_args=[*forwarded_args, *(resource_plan or {}).get('subject_arguments', {}).get(subject.subject_id, [])],
-        )
-        for subject in runnable_subjects
-    ]
+    planned_commands = [command for _, command in subject_commands]
 
     result_payloads: list[dict[str, object]] = []
     schedule_dir, child_environment = None, None
@@ -948,6 +950,7 @@ def main(argv: list[str] | None = None) -> int:
                 "subject_id": subject.subject_id,
                 "subject_root": subject.subject_root.as_posix(),
                 "source": subject.source,
+                "source_file": subject.source_file.as_posix() if subject.source_file else None,
                 "mode": subject.mode,
             }
             for subject in subjects
@@ -977,7 +980,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if failures:
         return 2
-    if not subjects:
+    if not runnable_subjects:
         return 1
     return 0
 

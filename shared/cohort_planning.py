@@ -133,30 +133,40 @@ def default_duration_seconds(stage, cpu, signal, defaults):
 
 def image_size(root):
     """Read dimensions only; never decompress the full DWI or change its files."""
-    for directory in (Path(root) / 'input', Path(root)):
-        for filename in ('data.nii.gz', 'data.nii', 'data.nhdr', 'data.nrrd'):
-            path = directory / filename
-            if not path.is_file():
+    from shared.convertible_input import find_convertible_input
+
+    root = Path(root)
+    if root.is_file():
+        candidates = [root]
+    else:
+        found = find_convertible_input(root)
+        if found is not None:
+            candidates = [found[1]]
+        else:
+            candidates = [directory / name for directory in (root / 'input', root)
+                          for name in ('data.nii.gz', 'data.nii', 'data.nhdr', 'data.nrrd')]
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            if path.suffix.lower() in ('.nhdr', '.nrrd'):
+                import nrrd
+                header = nrrd.read_header(str(path))
+                shape = tuple(int(value) for value in header['sizes'])
+                list_axis = next((i for i, kind in enumerate(header.get('kinds', ()))
+                                  if kind in ('list', 'vector')), None)
+                if len(shape) == 4 and list_axis is not None:
+                    shape = tuple(size for i, size in enumerate(shape) if i != list_axis) + (shape[list_axis],)
+            else:
+                import nibabel as nib
+                shape = tuple(nib.load(str(path)).shape)
+            if len(shape) != 4 or any(value <= 0 for value in shape):
                 continue
-            try:
-                if path.suffix in ('.nhdr', '.nrrd'):
-                    import nrrd
-                    header = nrrd.read_header(str(path))
-                    shape = tuple(int(value) for value in header['sizes'])
-                    list_axis = next((i for i, kind in enumerate(header.get('kinds', ()))
-                                      if kind in ('list', 'vector')), None)
-                    if len(shape) == 4 and list_axis is not None:
-                        shape = tuple(size for i, size in enumerate(shape) if i != list_axis) + (shape[list_axis],)
-                else:
-                    import nibabel as nib
-                    shape = tuple(nib.load(str(path)).shape)
-                if len(shape) != 4 or any(value <= 0 for value in shape):
-                    continue
-                return dict(shape=list(shape), source=str(path), estimated=False)
-            except Exception:
-                # Normal input validation reports malformed files. Planning uses
-                # a documented conservative size when the header is unavailable.
-                continue
+            return dict(shape=list(shape), source=str(path), estimated=False)
+        except Exception:
+            # Normal input validation reports malformed files. Planning uses
+            # a documented conservative size when the header is unavailable.
+            continue
     return dict(shape=[160, 192, 160, 128], source=None, estimated=True)
 
 
@@ -189,7 +199,7 @@ def cohort_phase_encoding_blocks(subjects, arguments, *, selected=None, output_r
         readout = None  # the subject command reports a bad value
     blocks = {}
     for subject in subjects:
-        reason = phase_encoding_block_reason(subject.subject_root, user_phase_encoding=direction,
+        reason = phase_encoding_block_reason(getattr(subject, 'source_file', None) or subject.subject_root, user_phase_encoding=direction,
                                              user_readout_time=readout, has_reverse_b0=has_reverse)
         if reason:
             blocks[subject.subject_id] = reason
@@ -262,7 +272,7 @@ def plan_cohort(subjects, arguments, *, jobs=None, cpu_budget=None, memory_gb=No
     simple_dti = (_option(arguments, '--microstructure-stages') == 'dti' and
                   not any(flag in arguments for flag in ('--run-free-water', '--run-noddi', '--run-dki')))
     for subject in subjects:
-        image = image_size(subject.subject_root)
+        image = image_size(getattr(subject, 'source_file', None) or subject.subject_root)
         inputs[subject.subject_id] = image
         voxels = math.prod(image['shape'][:3])
         signal = voxels * image['shape'][3] * 8 / 1024**3

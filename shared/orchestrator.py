@@ -4001,7 +4001,7 @@ def plan_subject_products(config: ProductOrchestratorConfig, *, write: bool = Tr
     analysis_inputs = _resolve_analysis_inputs(subject_root, config.subject_id, output_root)
     raw_missing = _missing_file_labels(raw)
     from shared.dicom_input import is_dicom_root, converter_path
-    dicom_pending = bool(raw_missing and is_dicom_root(subject_root))
+    dicom_pending = bool(raw_missing and not config.subject_root.is_file() and is_dicom_root(subject_root))
     dicom_error = None
     if dicom_pending:
         try:
@@ -5671,6 +5671,8 @@ def _run_subject_products_impl(
     subject_root = resolve_subject_root_dir(config.subject_root, config.subject_id).expanduser().resolve()
     if subject_root != config.subject_root:
         config = replace(config, subject_root=subject_root)
+    if subject_root.is_file():
+        subject_root = subject_root.parent  # planning still inspects the exact file in config
     output_root = config.output_root.expanduser().resolve() if config.output_root is not None else None
     layout = subject_layout(subject_root, output_root=output_root)
     run_name = normalize_run_name(config.run_name)
@@ -5789,7 +5791,11 @@ def _run_subject_products_locked(
     dwi_targets = _dwi_targets(config)
     input_validation_path = None
     input_blocked_targets = {}
-    if "validation" in run_targets or (config.execute and dwi_targets.intersection(run_targets)):
+    from shared.convertible_input import find_convertible_input
+    if not config.execute and "validation" in run_targets and find_convertible_input(config.subject_root) is not None:
+        tasks.append(ProductTaskRecord(name="validation", status="planned",
+                                       reason="Validate the normalized DWI and gradients after import."))
+    elif "validation" in run_targets or (config.execute and dwi_targets.intersection(run_targets)):
         validation = validate_subject_inputs(
             InputValidationConfig(
                 subject_id=config.subject_id,
@@ -8080,10 +8086,9 @@ def run_subject_products(
                         )
                         if prepared_root != config.subject_root.expanduser().resolve():
                             config = replace(config, subject_root=prepared_root)
-                elif config.subject_root.expanduser().is_file():
-                    found = find_convertible_input(config.subject_root)
-                    if found is not None:
-                        config = replace(config, subject_root=found[2])
+                elif config.subject_root.is_file() and config.output_root is None:
+                    # Keep the selected image for planning, but put outputs beside it.
+                    config = replace(config, output_root=config.subject_root.parent / "outputs")
                 config = _with_preprocessing_pe_decision(config)
                 from shared.diffusion_io import subject_cache_root
                 cache_root = subject_layout(config.subject_root, output_root=config.output_root).cache
