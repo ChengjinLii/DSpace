@@ -459,13 +459,13 @@ def query_host_available_ram_bytes() -> int:
     try:
         from shared.compute_schedule import available_resources
 
-        _, mem_b = available_resources()
-        if int(mem_b) > 0:
-            eff_b = int(mem_b)
-            if sys.platform.startswith("linux"):
-                cg_avail = linux_cgroup_limits().get("memory_available_bytes")
-                if cg_avail is not None:
-                    eff_b = min(eff_b, int(cg_avail * 0.7))
+        _, eff_b = available_resources()
+        if sys.platform.startswith("linux"):
+            cg_avail = linux_cgroup_limits().get("memory_available_bytes")
+            if cg_avail is not None:
+                budget = int(cg_avail * 0.7)
+                eff_b = budget if eff_b is None else min(eff_b, budget)
+        if eff_b is not None:
             return min(eff_b, cap_b) if cap_b is not None else eff_b
     except Exception:
         pass
@@ -1165,7 +1165,7 @@ def optimal_cpu_torch_threads(
 
         cpus, mem_b = available_resources()
         cpus = max(1, int(cpus))
-        mem_b = int(mem_b)
+        mem_b = int(mem_b or 0)
     except Exception:
         cpus = max(1, int(os.cpu_count() or 4))
     plat = sys.platform if platform_name is None else str(platform_name).lower()

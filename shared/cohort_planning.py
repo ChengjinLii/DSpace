@@ -28,15 +28,16 @@ def available_cohort_resources(
     from shared.hardware_adapt import linux_cgroup_limits
 
     cpus, memory = available_resources()
-    memory = int(memory / .7 * fraction)
+    if memory is not None:
+        memory = int(memory / .7 * fraction)
     # Respect nested Linux cgroup v1/v2 container limits in addition to CPU affinity and host RAM.
     limits = linux_cgroup_limits(proc_cgroup_path=proc_cgroup_path, cgroup_root=cgroup_root)
     if limits['cpu_limit'] is not None:
         cpus = min(cpus, limits['cpu_limit'])
     if limits['memory_available_bytes'] is not None:
         free = int(limits['memory_available_bytes'] * fraction)
-        memory = min(memory, free) if memory else free
-    return cpus, memory
+        memory = min(memory, free) if memory is not None else free
+    return cpus, memory or 0
 
 
 def _stage_uses_gpu_in_plan(stage, arguments):

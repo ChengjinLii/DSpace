@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -27,13 +28,22 @@ class ComputeJob:
 
 
 def available_resources():
+    """Return the default CPU and memory budget; None means memory could not be measured."""
     try:
         cpus = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
         cpus = os.cpu_count() or 1
-    from shared.platform_info import available_host_ram_bytes
-    available = available_host_ram_bytes()  # M1/F2: corrected for the Rosetta page-size mismatch
-    memory = int(available * .7) if available is not None else 0
+    if sys.platform == 'win32':
+        from shared.hardware_adapt import GIB, query_host_memory_snapshot
+
+        # A small paging file can make commit headroom much lower than available RAM.
+        headroom = query_host_memory_snapshot(respect_env_cap=False)['effective_available_ram_gib']
+        available = int(headroom * GIB) if headroom is not None else None
+    else:
+        from shared.platform_info import available_host_ram_bytes
+
+        available = available_host_ram_bytes()
+    memory = int(available * .7) if available is not None else None
     return cpus, memory
 
 
@@ -97,16 +107,17 @@ def run_independent_jobs(jobs, *, directory, max_workers=1, cpu_budget=None,
     graph.prepare()
     cpus, memory = available_resources()
     cpus = cpus if cpu_budget is None else cpu_budget
-    memory = memory if memory_budget is None else memory_budget
-    if cpus < 1 or memory < 0 or any(job.threads < 1 or job.memory_bytes < 0 for job in jobs):
+    memory = memory if memory_budget is None else memory_budget or None
+    if cpus < 1 or (memory is not None and memory < 0) or any(job.threads < 1 or job.memory_bytes < 0 for job in jobs):
         raise ValueError('Invalid CPU or memory budget')
-    if any(job.threads > cpus or (memory and job.memory_bytes > memory) for job in jobs):
+    if any(job.threads > cpus or (memory is not None and job.memory_bytes > memory) for job in jobs):
         raise ValueError('A compute job exceeds the available resource budget')
     requested_workers = max_workers
     if not memory:
         max_workers = 1
         if requested_workers > 1 and log:
-            log('[Compute] Available memory is unknown; using sequential model execution')
+            reason = 'unknown' if memory is None else 'exhausted'
+            log(f'[Compute] Available memory is {reason}; using sequential model execution')
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=False)
     report = directory / 'schedule.json'
@@ -116,7 +127,7 @@ def run_independent_jobs(jobs, *, directory, max_workers=1, cpu_budget=None,
                            dependencies=list(job.dependencies)) for job in jobs}
     record = dict(kind='independent_model_schedule', status='running', max_workers=max_workers,
                   requested_workers=requested_workers,
-                  cpu_budget=cpus, memory_budget=memory, jobs=list(rows.values()),
+                  cpu_budget=cpus, memory_budget=memory or 0, jobs=list(rows.values()),
                   scope='Model subprocess wall time, not an algorithmic speedup',
                   readiness='graphlib.TopologicalSorter', completion='concurrent.futures.FIRST_COMPLETED')
     active, waiting, handles = {}, [], []

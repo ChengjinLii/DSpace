@@ -94,6 +94,40 @@ class CohortScheduleTests(unittest.TestCase):
         self.assertEqual(row['devices'][0]['used_mib'], 4000)
         json.dumps(row, allow_nan=False)
 
+    def test_batch_finishes_and_keeps_running_after_a_subject_log_open_failure(self):
+        from scripts import run_batch_pipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for subject in ("sub-01", "sub-02"):
+                inputs = root / "subjects" / subject / "input"
+                inputs.mkdir(parents=True)
+                for name in ("data.nii.gz", "bvals", "bvecs", "nodif_brain_mask.nii.gz"):
+                    (inputs / name).touch()
+            pipeline = root / "fixture.py"
+            pipeline.write_text("print('child launched')\n", encoding="utf-8")
+            logs = root / "logs"
+            (logs / "sub-01.stdout.log").mkdir(parents=True)
+            manifest = root / "manifest.json"
+            progress = root / "progress.json"
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                status = run_batch_pipeline.main([
+                    "--batch-root", str(root / "subjects"), "--output-root", str(root / "outputs"),
+                    "--manifest", str(manifest), "--progress-file", str(progress), "--log-dir", str(logs),
+                    "--python-executable", sys.executable, "--pipeline-script", str(pipeline),
+                    "--execute", "--jobs", "1", "--continue-on-error",
+                ])
+            self.assertEqual(status, 2)
+            batch = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertEqual(batch["status"], "failed")
+            failed, completed = batch["results"]
+            self.assertEqual(failed["status_source"], "log_io_error")
+            self.assertIn("Could not write subject logs", failed["manifest_error"])
+            self.assertEqual(completed["status"], "process_completed")
+            final_progress = json.loads(progress.read_text(encoding="utf-8"))
+            self.assertEqual(final_progress["status"], "finished")
+            self.assertEqual(final_progress["running"], [])
+
     def test_batch_manifests_and_logs_are_distinct_within_the_same_second(self):
         from scripts import run_batch_pipeline
 

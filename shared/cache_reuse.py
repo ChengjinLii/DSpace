@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable, Optional
 
 # Files up to 32 MiB are always hashed on reuse checks so even same-size,
@@ -47,6 +47,14 @@ def file_signature(path: Path | str, *, include_sha256: bool = True) -> dict[str
     return record
 
 
+def _portable_path(raw: str) -> PurePath:
+    # Existing receipts may spell absolute drive or UNC paths with Windows separators.
+    if raw.startswith("/"):
+        return PurePosixPath(raw)
+    windows = PureWindowsPath(raw)
+    return windows if windows.is_absolute() else PurePath(raw)
+
+
 def paths_equal(first: object, second: object) -> bool:
     """Compare two filesystem paths after resolution without crashing on bad strings."""
     try:
@@ -54,15 +62,19 @@ def paths_equal(first: object, second: object) -> bool:
         b = str(second or "").strip()
         if not a or not b:
             return False
-        return Path(a).expanduser().resolve() == Path(b).expanduser().resolve()
+        left, right = Path(a).expanduser(), Path(b).expanduser()
+        if (_portable_path(a).is_absolute() and not left.is_absolute()
+                or _portable_path(b).is_absolute() and not right.is_absolute()):
+            return False
+        return left.resolve() == right.resolve()
     except OSError:
         return False
 
 
 def names_equal(first: object, second: object) -> bool:
     """Compare basenames using platform-appropriate case folding."""
-    a = Path(str(first or "")).name
-    b = Path(str(second or "")).name
+    a = _portable_path(str(first or "")).name
+    b = _portable_path(str(second or "")).name
     if not a or not b:
         return False
     return os.path.normcase(a) == os.path.normcase(b)
@@ -193,7 +205,7 @@ def file_records_equivalent(
 
 
 def _rel_tail_key(path_str: str, depth: int = 2) -> tuple[str, ...]:
-    parts = Path(path_str).parts
+    parts = _portable_path(path_str).parts
     tail = parts[-depth:] if len(parts) >= depth else parts
     return tuple(os.path.normcase(part) for part in tail)
 
@@ -288,13 +300,16 @@ def resolve_relocated_file(
 ) -> Optional[Path]:
     """Resolve a previously recorded file path if it still exists or was relocated."""
     raw = str(recorded_path or "").strip()
-    if not raw:
+    if not raw or "\0" in raw:
+        return None
+    recorded = _portable_path(raw)
+    parts = recorded.parts[1:] if recorded.anchor else recorded.parts
+    if not parts or any(part == ".." or Path(part).anchor for part in parts):
         return None
     direct = Path(raw)
-    if direct.is_file():
+    if (direct.is_absolute() or not recorded.is_absolute()) and direct.is_file():
         return direct.resolve()
 
-    parts = direct.parts
     if subject_root is not None:
         base = Path(subject_root).expanduser().resolve()
         for marker in anchor_markers:
@@ -304,9 +319,7 @@ def resolve_relocated_file(
                     if candidate.is_file():
                         return candidate.resolve()
 
-    name = direct.name
-    if not name:
-        return None
+    name = recorded.name
     for directory in candidate_dirs:
         if directory is None:
             continue

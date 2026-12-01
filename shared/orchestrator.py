@@ -14,6 +14,7 @@ import os
 import shutil
 import sys
 import time
+import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -316,6 +317,24 @@ _CURRENT_STAGE: contextvars.ContextVar[str] = contextvars.ContextVar("slicerdspa
 _FAILURE_RECORDED_EXC: contextvars.ContextVar[Optional[BaseException]] = contextvars.ContextVar(
     "slicerdspace_failure_recorded_exc", default=None
 )
+
+
+@dataclass
+class _OrchestrationAttempt:
+    run_id: str
+    archived_records: dict[Path, dict[str, Path]] = field(default_factory=dict)
+
+
+_ORCHESTRATION_ATTEMPT: contextvars.ContextVar[Optional[_OrchestrationAttempt]] = contextvars.ContextVar(
+    "slicerdspace_orchestration_attempt", default=None
+)
+
+
+def _new_orchestration_attempt(run_name: str) -> _OrchestrationAttempt:
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    return _OrchestrationAttempt(f"{run_name}:{timestamp}:{uuid.uuid4().hex[:8]}")
+
+
 _STAGE_LABEL_TARGETS = (  # log label prefix -> target id
     ("DWI preprocessing", "preprocessing"), ("DDSeg", "segmentation"), ("DDParcel", "parcellation"),
     ("DDSurfer surface", "surface"), ("DDSurfer postprocess", "surface_postprocess"),
@@ -4956,6 +4975,16 @@ def _archive_existing_run_records(layout, run_name: str) -> dict[str, Path]:
     return archived
 
 
+def _archive_previous_attempt(layout, run_name: str) -> dict[str, Path]:
+    attempt = _ORCHESTRATION_ATTEMPT.get()
+    if attempt is None:
+        return _archive_existing_run_records(layout, run_name)
+    key = layout.run_metadata / run_name
+    if key not in attempt.archived_records:
+        attempt.archived_records[key] = _archive_existing_run_records(layout, run_name)
+    return attempt.archived_records[key]
+
+
 class _TimedTaskList(list):
     def __init__(
         self,
@@ -5007,6 +5036,7 @@ def _write_orchestration_checkpoint(
     tasks: list[ProductTaskRecord],
     previous_run_records: dict[str, Path],
 ) -> None:
+    attempt = _ORCHESTRATION_ATTEMPT.get()
     payload = {
         "kind": "slicerddsurfer_product_orchestration",
         "version": 1,
@@ -5015,6 +5045,7 @@ def _write_orchestration_checkpoint(
         "subject_root": config.subject_root.expanduser().resolve().as_posix(),
         "output_root": plan.output_root.as_posix(),
         "run_name": plan.run_name,
+        **({"run_id": attempt.run_id} if attempt is not None else {}),
         "targets": list(targets),
         "execute": bool(config.execute),
         "run_plan_path": plan.run_plan_path.as_posix(),
@@ -5052,9 +5083,13 @@ def _mark_orchestration_failed(config: ProductOrchestratorConfig, error: BaseExc
     layout = subject_layout(subject_root, output_root=output_root)
     run_name = normalize_run_name(config.run_name)
     path = layout.run_metadata / f"{run_name}_orchestration_manifest.json"
+    attempt = _ORCHESTRATION_ATTEMPT.get() or _new_orchestration_attempt(run_name)
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        payload = None
+    if not isinstance(payload, dict) or payload.get("run_id") != attempt.run_id:
+        previous_run_records = _archive_previous_attempt(layout, run_name)
         payload = {
             "kind": "slicerddsurfer_product_orchestration",
             "version": 1,
@@ -5062,9 +5097,11 @@ def _mark_orchestration_failed(config: ProductOrchestratorConfig, error: BaseExc
             "subject_root": subject_root.as_posix(),
             "output_root": layout.outputs.as_posix(),
             "run_name": run_name,
-            "targets": list(_normalize_targets(config)),
+            "run_id": attempt.run_id,
+            "targets": list(config.targets),
             "execute": bool(config.execute),
             "tasks": [],
+            "previous_run_records": {key: value.as_posix() for key, value in previous_run_records.items()},
         }
     payload.update(
         {
@@ -5674,7 +5711,7 @@ def _run_subject_products_locked(
 ) -> ProductOrchestratorResult:
     primary_tractography_backend = _primary_tractography_backend(config)
     start = time.monotonic()
-    previous_run_records = _archive_existing_run_records(layout, run_name)
+    previous_run_records = _archive_previous_attempt(layout, run_name)
     plan = plan_subject_products(config, write=True)
     planning_seconds = time.monotonic() - start
     for plan_warning in plan.warnings:
@@ -7940,10 +7977,10 @@ def _run_subject_products_locked(
     performance_profile['wall_time_seconds'] = manifest['wall_time_seconds']
     performance_profile['wall_time_scope'] = manifest['wall_time_scope']
     Path(performance_profile['path']).write_text(json.dumps(performance_profile, indent=2, sort_keys=True) + '\n', encoding='utf-8')
-    import uuid
     from shared.qc_utils import build_manifest_artifact_fingerprints
 
-    run_id = f"{run_name}:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}:{uuid.uuid4().hex[:8]}"
+    attempt = _ORCHESTRATION_ATTEMPT.get() or _new_orchestration_attempt(run_name)
+    run_id = attempt.run_id
     manifest["run_id"] = run_id
     out_fps, qc_fps = build_manifest_artifact_fingerprints(manifest, run_id=run_id)
     manifest["output_fingerprints"] = out_fps
@@ -7977,6 +8014,7 @@ def run_subject_products(
 
     _CURRENT_STAGE.set("")
     prev_recorded_token = _FAILURE_RECORDED_EXC.set(None)
+    attempt_token = _ORCHESTRATION_ATTEMPT.set(_new_orchestration_attempt(normalize_run_name(config.run_name)))
     try:
         fresh_closure = not config.closure_applied  # Q1: multi-tracking children arrive already closed
         config = _with_closure(config)
@@ -8076,4 +8114,5 @@ def run_subject_products(
                 _emit(stage_failure_text(stage, exc, config.output_root), log)  # LE-6: the log line names the stage
         raise
     finally:
+        _ORCHESTRATION_ATTEMPT.reset(attempt_token)
         _FAILURE_RECORDED_EXC.reset(prev_recorded_token)

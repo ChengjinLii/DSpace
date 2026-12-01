@@ -104,45 +104,53 @@ def plan(config, *, write=True):
 
 
 def run(config, *, log=None):
-    from shared.bundle_sources import explicit_sources
-    from shared.orchestrator import (ProductOrchestratorResult, ProductTaskRecord, run_subject_products,
-                                     _CURRENT_STAGE, _FAILURE_RECORDED_EXC, _archive_existing_run_records,
-                                     _mark_orchestration_failed, _normalize_bundle_backends, _with_closure)
+    from shared.orchestrator import (_CURRENT_STAGE, _FAILURE_RECORDED_EXC, _ORCHESTRATION_ATTEMPT,
+                                     _mark_orchestration_failed, _new_orchestration_attempt, _with_closure)
     config = _with_closure(config)
     from shared.io_layout import subject_layout, normalize_run_name
     from shared.workspace_lock import WorkspaceLockError, subject_workspace_lock
     layout = subject_layout(config.subject_root, output_root=config.output_root)
     name = normalize_run_name(config.run_name)
-    with subject_workspace_lock(layout, subject_id=config.subject_id, run_name=name):
-        try:
-            return _run_locked(config, layout=layout, name=name, log=log)
-        except WorkspaceLockError:
-            raise
-        except Exception as exc:
-            if _FAILURE_RECORDED_EXC.get() is not exc:
-                _mark_orchestration_failed(config, exc, _CURRENT_STAGE.get())
-                _FAILURE_RECORDED_EXC.set(exc)
-            raise
+    attempt = _ORCHESTRATION_ATTEMPT.get()
+    token = None
+    if attempt is None:
+        attempt = _new_orchestration_attempt(name)
+        token = _ORCHESTRATION_ATTEMPT.set(attempt)
+    try:
+        with subject_workspace_lock(layout, subject_id=config.subject_id, run_name=name):
+            try:
+                return _run_locked(config, layout=layout, name=name, run_id=attempt.run_id, log=log)
+            except WorkspaceLockError:
+                raise
+            except Exception as exc:
+                if _FAILURE_RECORDED_EXC.get() is not exc:
+                    _mark_orchestration_failed(config, exc, _CURRENT_STAGE.get())
+                    _FAILURE_RECORDED_EXC.set(exc)
+                raise
+    finally:
+        if token is not None:
+            _ORCHESTRATION_ATTEMPT.reset(token)
 
 
-def _run_locked(config, *, layout, name, log=None):
+def _run_locked(config, *, layout, name, run_id, log=None):
     from shared.bundle_sources import explicit_sources
     from shared.orchestrator import (ProductOrchestratorResult, ProductTaskRecord, run_subject_products,
-                                     _archive_existing_run_records, _normalize_bundle_backends)
+                                     _archive_previous_attempt, _normalize_bundle_backends)
     from shared.workspace_lock import WorkspaceLockError
-    _archive_existing_run_records(layout, name)
+    previous_run_records = _archive_previous_attempt(layout, name)
     planned = plan(config)
     destination = layout.run_metadata / f"{name}_orchestration_manifest.json"
     tasks, children = [], []
     started = time.monotonic()
     payload = dict(kind="slicerddsurfer_product_orchestration", version=1, subject_id=config.subject_id,
-                   subject_root=str(config.subject_root.resolve()), output_root=str(layout.outputs), run_name=name,
+                   subject_root=str(config.subject_root.resolve()), output_root=str(layout.outputs), run_name=name, run_id=run_id,
                    targets=list(planned.targets), tractography_backends=list(algorithms(config.tractography_backend)),
                    bundle_tractography_backend=config.bundle_tractography_backend,
                    bundle_sources=explicit_sources(getattr(config, "bundle_sources", None)),
                    bundle_backends=list(_normalize_bundle_backends(config.bundle_backend)),
                    closure={"required_by": {key: list(value) for key, value in config.target_required_by.items()}},
                    preflight_blocked_by_backend=config.preflight_blocked_by_backend,
+                   previous_run_records={key: value.as_posix() for key, value in previous_run_records.items()},
                    run_plan_path=str(planned.run_plan_path), status="running", tasks=tasks, child_runs=children,
                    execute=config.execute, started_at=datetime.now(timezone.utc).isoformat(),
                    note="Tracking variants run sequentially; shared products run once. Bundle/connectome outputs are variant-specific; QC gates are unchanged.")
@@ -191,11 +199,8 @@ def _run_locked(config, *, layout, name, log=None):
     payload["status"] = "failed" if failed else "completed" if config.execute else "planned"
     payload["elapsed_seconds"] = time.monotonic() - started
     payload['ended_at'] = datetime.now(timezone.utc).isoformat()
-    import uuid
     from shared.qc_utils import build_manifest_artifact_fingerprints
 
-    run_id = f"{name}:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}:{uuid.uuid4().hex[:8]}"
-    payload["run_id"] = run_id
     out_fps, qc_fps = build_manifest_artifact_fingerprints(payload, run_id=run_id)
     payload["output_fingerprints"] = out_fps
     payload["qc_fingerprints"] = qc_fps

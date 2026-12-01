@@ -61,6 +61,7 @@ from shared.dependency_config import (
     apply_dependency_config,
     write_dependency_config,
 )
+from shared.external_process import interpreter_path
 from shared.python_environment import resolve_python_executable
 from shared.user_config import (
     apply_user_config_to_args,
@@ -328,18 +329,26 @@ def _environment_config_from_args(
         resume=not args.no_resume,
         preprocessing_stages=getattr(args, "preprocessing_stages", None),
     )
+    doctor_python = args.python_executable or args.doctor_python_executable
+    inherit_python_path = (
+        interpreter_path(doctor_python) == interpreter_path(sys.executable)
+        if doctor_python is not None
+        else not args.python_environment
+    )
+    # The selected interpreter must see its own standard library and installed packages.
+    python_path_entries = tuple(
+        Path(entry).expanduser().resolve()
+        for entry in sys.path
+        if entry and Path(entry).expanduser().exists()
+    ) if inherit_python_path else ()
     return EnvironmentDoctorConfig(
         targets=targets,
         repo_root=REPO_ROOT,
         output_dir=args.doctor_output_dir.expanduser().resolve()
         if args.doctor_output_dir
         else layout.run_metadata / "environment",
-        python_executable=args.python_executable or args.doctor_python_executable,
-        python_path_entries=tuple(
-            Path(entry).expanduser().resolve()
-            for entry in sys.path
-            if entry and Path(entry).expanduser().exists()
-        ),
+        python_executable=doctor_python,
+        python_path_entries=python_path_entries,
         check_slicer_cli_modules=True,
         python_environment=args.python_environment,
         conda_executable=args.conda_executable,

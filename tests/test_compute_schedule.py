@@ -47,6 +47,13 @@ class ComputeScheduleTest(unittest.TestCase):
                                     cpu_budget=4, memory_budget=0)
         self.assertEqual(record['max_workers'],1)
 
+    def test_measured_zero_memory_rejects_job_before_launch(self):
+        destination = self.root / 'no-headroom'
+        with patch('shared.compute_schedule.available_resources', return_value=(4, 0)):
+            with self.assertRaisesRegex(ValueError, 'resource budget'):
+                run_independent_jobs(self.jobs(memory=1), directory=destination, max_workers=2)
+        self.assertFalse(destination.exists())
+
     def test_failure_cancels_running_sibling_and_retains_evidence(self):
         jobs=[ComputeJob('fail',(sys.executable,'-c','import time;time.sleep(.1);raise SystemExit(7)')),
               ComputeJob('sibling',(sys.executable,'-c','import time;time.sleep(30)'))]

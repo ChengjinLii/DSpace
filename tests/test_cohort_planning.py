@@ -97,6 +97,25 @@ class CohortPlanningTests(unittest.TestCase):
             self.assertEqual(record['shape'], [64, 64, 48, 90])
             self.assertFalse(record['estimated'])
 
+    def test_windows_auto_budget_respects_commit_headroom(self):
+        from shared.compute_schedule import available_resources
+        from shared.hardware_adapt import query_host_available_ram_bytes
+
+        counters = dict(total_phys_bytes=16 * GIB, avail_phys_bytes=12 * GIB,
+                        commit_limit_bytes=18 * GIB, commit_total_bytes=16.5 * GIB,
+                        commit_avail_bytes=1.5 * GIB)
+        with patch('shared.compute_schedule.sys.platform', 'win32'), \
+             patch('shared.hardware_adapt._read_windows_memory_counters', return_value=counters), \
+             patch('shared.platform_info.available_host_ram_bytes', return_value=12 * GIB), \
+             patch.dict('os.environ', {'SLICERDSPACE_MAX_RAM_GIB': ''}):
+            self.assertEqual(available_resources()[1], int(1.5 * GIB * .7))
+            self.assertAlmostEqual(available_cohort_resources(.8)[1] / GIB, 1.2)
+            self.assertEqual(query_host_available_ram_bytes(), int(1.5 * GIB * .7))
+            counters['commit_total_bytes'] = counters['commit_limit_bytes']
+            counters['commit_avail_bytes'] = 0
+            self.assertEqual(available_resources()[1], 0)
+            self.assertEqual(query_host_available_ram_bytes(), 0)
+
     def test_container_cpu_and_remaining_memory_limits_are_honoured(self):
         files = {'/sys/fs/cgroup/cpu.max': '200000 100000',
                  '/sys/fs/cgroup/memory.max': str(8 * GIB),

@@ -493,7 +493,6 @@ def _assign_subject_log_stems(subjects: list[BatchSubject]) -> dict[str, str]:
 
 def _run_subject(command: list[str], subject: BatchSubject, log_dir: Path, *, environment=None,
                  relay=_emit_relayed, parallel_subjects: int = 1, log_stem: str | None = None) -> SubjectRunResult:
-    log_dir.mkdir(parents=True, exist_ok=True)
     safe_id = log_stem or _subject_log_stem(subject.subject_id)
     stdout_log = log_dir / f"{safe_id}.stdout.log"
     stderr_log = log_dir / f"{safe_id}.stderr.log"
@@ -504,25 +503,36 @@ def _run_subject(command: list[str], subject: BatchSubject, log_dir: Path, *, en
     started = time.monotonic()
     # Stream independent logs so a long cohort does not retain every process's
     # output in the batch driver's memory, and logs are readable during a run.
-    with stdout_log.open("w", encoding="utf-8") as stdout, stderr_log.open("w", encoding="utf-8") as stderr:
-        tail = _LogTail(stdout_log, subject.subject_id, relay).start() if relay is not None else None
-        try:
-            options = text_subprocess_kwargs()
-            if environment is not None:
-                options['env'] = {**os.environ, **environment, 'SLICERDSPACE_COHORT_SUBJECT': subject.subject_id}
-            # P-a: the child's heartbeat must not read growth of its own stdout log as stage progress.
-            options['env'] = {**(options.get('env') or os.environ), 'SLICERDSPACE_HEARTBEAT_EXCLUDE': os.pathsep.join(
-                [item for item in (os.environ.get('SLICERDSPACE_HEARTBEAT_EXCLUDE'), str(stdout_log)) if item])}
-            if parallel_subjects > 1:
-                # R3-N3: other subjects share the GPU, so the child skips the LE-3 free-memory check.
-                options['env']['SLICERDSPACE_PARALLEL_SUBJECTS'] = str(parallel_subjects)
-            completed = subprocess.run(command, stdout=stdout, stderr=stderr, **options)
-        except OSError as exc:
-            stderr.write(f"Could not start subject process: {exc}\n")
-            completed = subprocess.CompletedProcess(command, 127)
-        finally:
-            if tail is not None:
-                tail.stop()
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        with stdout_log.open("w", encoding="utf-8") as stdout, stderr_log.open("w", encoding="utf-8") as stderr:
+            tail = _LogTail(stdout_log, subject.subject_id, relay).start() if relay is not None else None
+            try:
+                options = text_subprocess_kwargs()
+                if environment is not None:
+                    options['env'] = {**os.environ, **environment, 'SLICERDSPACE_COHORT_SUBJECT': subject.subject_id}
+                # P-a: the child's heartbeat must not read growth of its own stdout log as stage progress.
+                options['env'] = {**(options.get('env') or os.environ), 'SLICERDSPACE_HEARTBEAT_EXCLUDE': os.pathsep.join(
+                    [item for item in (os.environ.get('SLICERDSPACE_HEARTBEAT_EXCLUDE'), str(stdout_log)) if item])}
+                if parallel_subjects > 1:
+                    # R3-N3: other subjects share the GPU, so the child skips the LE-3 free-memory check.
+                    options['env']['SLICERDSPACE_PARALLEL_SUBJECTS'] = str(parallel_subjects)
+                completed = subprocess.run(command, stdout=stdout, stderr=stderr, **options)
+            except OSError as exc:
+                stderr.write(f"Could not start subject process: {exc}\n")
+                completed = subprocess.CompletedProcess(command, 127)
+            finally:
+                if tail is not None:
+                    tail.stop()
+    except OSError as exc:
+        error = f"Could not write subject logs: {exc}"
+        _emit(f"[Batch] {subject.subject_id}: {error}")
+        return SubjectRunResult(
+            subject_id=subject.subject_id, subject_root=subject.subject_root, command=command,
+            returncode=1, stdout_log=stdout_log, stderr_log=stderr_log,
+            elapsed_seconds=round(time.monotonic() - started, 3), run_status="failed",
+            status_source="log_io_error", manifest_error=error,
+        )
     process_elapsed_seconds = round(time.monotonic() - started, 3)
     task_counts = None
     manifest_error = None
