@@ -5792,7 +5792,9 @@ def _run_subject_products_locked(
     input_validation_path = None
     input_blocked_targets = {}
     from shared.convertible_input import find_convertible_input
-    if not config.execute and "validation" in run_targets and find_convertible_input(config.subject_root) is not None:
+    from shared.dicom_input import is_dicom_root
+    if not config.execute and "validation" in run_targets and (
+            find_convertible_input(config.subject_root) is not None or is_dicom_root(config.subject_root)):
         tasks.append(ProductTaskRecord(name="validation", status="planned",
                                        reason="Validate the normalized DWI and gradients after import."))
     elif "validation" in run_targets or (config.execute and dwi_targets.intersection(run_targets)):

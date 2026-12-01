@@ -123,6 +123,17 @@ sub-01/
 
 ### Single-Subject CLI (`dspace` or `run_subject_pipeline.py`)
 
+For a DICOM export, keep one subject and visit per folder, including its subfolders.
+List the series, then replace `SERIES_UID` with the UID of the original directional
+diffusion acquisition. The import writes the 4D DWI, FSL gradients and any available
+acquisition JSON under `/data/sub-01/input/`.
+
+```bash
+dspace-prepare-inputs --source /data/dicom/sub-01 --list-dicom-series
+dspace-prepare-inputs --source /data/dicom/sub-01 --dicom-series-uid SERIES_UID \
+  --subject-root /data/sub-01 --subject-id sub-01
+```
+
 ```bash
 # Dry-run plan (no execution)
 dspace --subject-root /data/sub-01 --targets microstructure --microstructure-stages dti,freewater,dki --plan

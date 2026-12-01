@@ -24,8 +24,11 @@ def build_parser() -> argparse.ArgumentParser:
         )
     )
     parser.add_argument("--source", required=True, type=Path, help="DICOM folder, DWI NIfTI, NRRD/NHDR, or canonical subject root.")
-    parser.add_argument("--subject-root", required=True, type=Path, help="Destination SlicerDSpace subject root.")
-    parser.add_argument("--subject-id", required=True, help="Subject identifier recorded in the import manifest.")
+    parser.add_argument("--subject-root", type=Path, help="Destination SlicerDSpace subject root.")
+    parser.add_argument("--subject-id", help="Subject identifier recorded in the import manifest.")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--list-dicom-series", action="store_true", help="Scan a DICOM folder and print series UIDs without converting.")
+    selection.add_argument("--dicom-series-uid", help="Import only this DICOM Series Instance UID from the source folder.")
     parser.add_argument("--source-kind", choices=("auto", "canonical", "dicom", "nifti", "nrrd"), default="auto")
     parser.add_argument("--backend", choices=("auto", "copy", "dcm2niix", "mrconvert", "python_nrrd"), default="auto")
     parser.add_argument("--output-kind", choices=("canonical-nifti", "compat-nrrd"), default="canonical-nifti")
@@ -43,25 +46,44 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    source_kind = detect_import_source_kind(args.source) if args.source_kind == "auto" else args.source_kind
-    manifest = prepare_inputs(
-        InputImportConfig(
-            source=args.source,
-            subject_root=args.subject_root,
-            subject_id=args.subject_id,
-            source_kind=source_kind,
-            backend=args.backend,
-            output_kind=args.output_kind,
-            bval_path=args.bval_path,
-            bvec_path=args.bvec_path,
-            metadata_path=args.metadata_path,
-            mask_path=args.mask_path,
-            dcm2niix_executable=args.dcm2niix_executable,
-            mrconvert_executable=args.mrconvert_executable,
-            dry_run=args.dry_run,
-            force=args.force,
-        )
+    source_kind = args.source_kind
+    if source_kind == "auto":
+        source_kind = "dicom" if args.list_dicom_series or args.dicom_series_uid else detect_import_source_kind(args.source)
+    if not args.list_dicom_series and (args.subject_root is None or not args.subject_id):
+        parser.error("--subject-root and --subject-id are required for import")
+    selected = None
+    if args.list_dicom_series or args.dicom_series_uid:
+        if source_kind != "dicom":
+            parser.error("DICOM series selection requires a DICOM folder")
+        from shared.dicom_input import scan_series
+        series = scan_series(args.source.expanduser().resolve())
+        if args.list_dicom_series:
+            print(json.dumps([{k: v for k, v in item.items() if k != "paths"} for item in series], indent=2))
+            return 0
+        selected = next((item for item in series if item["uid"] == args.dicom_series_uid), None)
+        if selected is None:
+            parser.error("Unknown DICOM series UID; use --list-dicom-series to see available series")
+    config = InputImportConfig(
+        source=args.source.expanduser().resolve(),
+        subject_root=args.subject_root,
+        subject_id=args.subject_id,
+        source_kind=source_kind,
+        backend=args.backend,
+        output_kind=args.output_kind,
+        bval_path=args.bval_path,
+        bvec_path=args.bvec_path,
+        metadata_path=args.metadata_path,
+        mask_path=args.mask_path,
+        dcm2niix_executable=args.dcm2niix_executable,
+        mrconvert_executable=args.mrconvert_executable,
+        dry_run=args.dry_run,
+        force=args.force,
     )
+    if selected is not None:
+        from shared.input_import import import_dicom_series
+        manifest = import_dicom_series(config, selected)
+    else:
+        manifest = prepare_inputs(config)
     print(json.dumps(manifest, indent=2, sort_keys=True))
     return 0
 

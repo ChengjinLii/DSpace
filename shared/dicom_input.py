@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import tempfile
@@ -14,6 +15,26 @@ RECEIPT = "auto_dicom_import.json"
 IGNORED = {".git", "cache", "outputs", "__pycache__"}
 
 
+def _read_series_header(path, tags):
+    import pydicom
+    from pydicom.errors import InvalidDicomError
+
+    try:
+        return pydicom.dcmread(path, stop_before_pixels=True, specific_tags=tags)
+    except InvalidDicomError:
+        # Some scanners export a raw dataset without the Part 10 preamble.
+        # Only retry likely dataset files and require both identifying UIDs.
+        if path.suffix.lower() not in {".dcm", ".ima", ""}:
+            return None
+        with path.open("rb") as stream:
+            if stream.read(2) not in {b"\x02\x00", b"\x08\x00", b"\x00\x02", b"\x00\x08"}:
+                return None
+        header = pydicom.dcmread(path, force=True, stop_before_pixels=True, specific_tags=tags)
+        if header.get("SOPClassUID") and header.get("SeriesInstanceUID"):
+            return header
+        return None
+
+
 def _dicom_file(path):
     if path.is_symlink() or not path.is_file():
         return False
@@ -23,9 +44,7 @@ def _dicom_file(path):
                 return True
         if path.suffix.lower() not in {".dcm", ".ima", ""}:
             return False
-        import pydicom
-        header = pydicom.dcmread(path, stop_before_pixels=True, specific_tags=["SOPClassUID", "SeriesInstanceUID"])
-        return bool(header.get("SOPClassUID") and header.get("SeriesInstanceUID"))
+        return _read_series_header(path, ["SOPClassUID", "SeriesInstanceUID"]) is not None
     except Exception:
         return False
 
@@ -40,41 +59,58 @@ def _files(root, max_folders=None):
             directories[:] = [name for name in directories if not (
                 name == "input" and all((root / "input" / file).is_file() for file in REQUIRED))]
         for name in sorted(names):
+            if name.upper() == "DICOMDIR":
+                continue
             path = Path(folder) / name
             if path.suffix.lower() not in {".json", ".txt", ".log", ".csv", ".gz", ".nii", ".nrrd", ".nhdr", ".bval", ".bvec"} and not path.is_symlink():
                 yield path
 
 
+def _series_hint(header):
+    """Advisory only. Directional gradients are checked after conversion."""
+    words = set(re.findall(r"[A-Z0-9]+", " ".join(str(header.get(key, "")) for key in
+                ("ImageType", "SeriesDescription", "ProtocolName")).upper()))
+    if words.intersection({"ADC", "TRACEW", "FA", "COLORFA", "LOCALIZER", "SCOUT"}):
+        return "map_or_localizer"
+    if ("DiffusionBValue" in header or "MRDiffusionSequence" in header
+            or words.intersection({"DIFFUSION", "DIFF", "DTI", "DWI", "HARDI", "DKI"})):
+        return "diffusion_candidate"
+    return "unclassified"
+
+
 def scan_series(root):
     """Read DICOM headers and group instance paths by Series Instance UID."""
-    import pydicom
-    from pydicom.errors import InvalidDicomError
-
-    tags = ["SeriesInstanceUID", "SeriesDescription", "SeriesNumber",
-            "ProtocolName", "AcquisitionTime", "NumberOfFrames"]
+    tags = ["StudyInstanceUID", "SeriesInstanceUID", "SOPClassUID", "SeriesDescription", "SeriesNumber", "ImageType",
+            "ProtocolName", "AcquisitionTime", "NumberOfFrames", "DiffusionBValue", "MRDiffusionSequence"]
     series = {}
     root = Path(root)
     if not root.is_dir():
         raise ValueError(f"DICOM source is not a directory: {root}")
     for path in _files(root):
-        try:
-            header = pydicom.dcmread(path, stop_before_pixels=True, specific_tags=tags)
-        except InvalidDicomError:
+        header = _read_series_header(path, tags)
+        if header is None:
             continue
         uid = str(header.get("SeriesInstanceUID") or "")
         if not uid:
             continue
         entry = series.setdefault(uid, {
             "uid": uid,
+            "study_uid": str(header.get("StudyInstanceUID") or ""),
             "description": str(header.get("SeriesDescription") or header.get("ProtocolName") or uid),
             "number": str(header.get("SeriesNumber") or ""),
             "acquisition_time": str(header.get("AcquisitionTime") or ""),
+            "hint": "unclassified",
             "frames": 0,
             "paths": [],
         })
+        hint = _series_hint(header)
+        if hint == "diffusion_candidate" or entry["hint"] == "unclassified":
+            entry["hint"] = hint
         entry["frames"] += int(header.get("NumberOfFrames") or 1)
         entry["paths"].append(path)
-    return tuple(series.values())
+    ranks = {"diffusion_candidate": 0, "unclassified": 1, "map_or_localizer": 2}
+    return tuple(sorted(series.values(), key=lambda item: (ranks[item["hint"]],
+                        int(item["number"]) if item["number"].isdigit() else 0, item["uid"])))
 
 
 def is_dicom_root(root):
@@ -116,27 +152,30 @@ def converter_path(explicit=None):
     raise FileNotFoundError("DICOM input requires dcm2niix on PATH or via the dcm2niix Python package.")
 
 
-def _validate_converted(folder):
+def _validate_converted(folder, *, canonicalize_vectors=False):
     import nibabel as nib
     import numpy as np
-    candidates = []
-    for image in folder.glob("*.nii*"):
-        stem = image.name[:-7] if image.name.endswith(".nii.gz") else image.stem
-        gradients = ((folder / "bvals", folder / "bvecs") if stem == "data" and
-                     (folder / "bvals").is_file() else (folder / (stem + ".bval"), folder / (stem + ".bvec")))
-        if all(path.is_file() for path in gradients):
-            candidates.append((image, *gradients))
-    if len(candidates) != 1 or candidates[0][0].name != "data.nii.gz":
-        raise ValueError("DICOM conversion must yield exactly one unambiguous DWI series with gradients; select a single diffusion series directory.")
+    from shared.input_import import _validate_nifti_voxels_single_pass
+
+    if not all((folder / name).is_file() for name in REQUIRED):
+        raise ValueError("DICOM conversion requires a 4D DWI and both b-values and gradient vectors.")
     image = nib.load(folder / "data.nii.gz")
     bvals, bvecs = (np.loadtxt(folder / name) for name in ("bvals", "bvecs"))
-    if (len(image.shape) != 4 or image.shape[3] < 2 or bvals.size != image.shape[3] or
+    if (len(image.shape) != 4 or image.shape[3] < 2 or bvals.ndim != 1 or bvals.size != image.shape[3] or
             bvecs.shape not in {(3, image.shape[3]), (image.shape[3], 3)} or
             not np.isfinite(image.affine).all() or not np.isfinite(bvals).all() or
             not np.isfinite(bvecs).all() or np.any(bvals < 0)):
         raise ValueError("Converted DWI geometry/volume count and finite bvals/bvecs do not agree")
-    if not np.isfinite(np.asanyarray(image.dataobj)).all():
-        raise ValueError("Converted DWI contains nonfinite values")
+    bvals = bvals.reshape(-1)
+    vectors = bvecs if bvecs.shape == (3, bvals.size) else bvecs.T
+    norms = np.linalg.norm(vectors, axis=0)
+    if not np.any((bvals > 0) & (norms > 0)):
+        raise ValueError("No directional diffusion volumes found; select the original DWI, not an ADC map or b0-only series.")
+    if np.any((bvals > 50) & ((norms < 0.5) | (norms > 1.5))):
+        raise ValueError("Diffusion-weighted volumes have missing or invalid gradient vectors; check the original directional series.")
+    _validate_nifti_voxels_single_pass(image, folder / "data.nii.gz")
+    if canonicalize_vectors and bvecs.shape != (3, bvals.size):
+        np.savetxt(folder / "bvecs", vectors, fmt="%.17g")
 
 
 def prepare_dicom_root(root, subject_id, *, dcm2niix=None, log=None, target_root=None):
@@ -171,7 +210,6 @@ def prepare_dicom_root(root, subject_id, *, dcm2niix=None, log=None, target_root
             source_kind="dicom", backend=backend,
             dcm2niix_executable=executable if backend == "dcm2niix" else None))
         prepared = staging / "input"
-        _validate_converted(prepared)
         if _inventory(root) != original:
             raise ValueError("DICOM source changed during conversion; prepared input was not published")
         result["plan"]["subject_root"] = str(dest_root)
