@@ -607,7 +607,7 @@ def _import_source_signatures(
 ) -> dict[str, Any] | None:
     if config.output_kind != "canonical-nifti":
         return None
-    mask_sig = _path_signature(config.mask_path, hash_contents=source_kind == "dicom")
+    mask_sig = _path_signature(config.mask_path, hash_contents=True)
     if source_kind == "dicom":
         return {"dicom": dicom_source_signature(source), "mask": mask_sig}
     if source_kind == "canonical":
@@ -617,7 +617,7 @@ def _import_source_signatures(
             "bvals": _path_signature(src_input / "bvals"),
             "bvecs": _path_signature(src_input / "bvecs"),
             "metadata": _path_signature(src_input / "dwi.json"),
-            "mask": mask_sig if config.mask_path is not None else _path_signature(src_input / "nodif_brain_mask.nii.gz"),
+            "mask": mask_sig if config.mask_path is not None else _path_signature(src_input / "nodif_brain_mask.nii.gz", hash_contents=True),
         }
     if source_kind == "nifti":
         bval = (config.bval_path or _sidecar_for(source, ".bval")).expanduser().resolve()
@@ -642,7 +642,7 @@ def _output_signatures(targets: dict[str, Path], *, hash_contents: bool = False)
         for key in ("dwi", "bvals", "bvecs", "metadata")
     }
     auto_mask_manifest = targets["mask"].with_name("nodif_brain_mask.manifest.json")
-    signatures["mask"] = None if auto_mask_manifest.is_file() else _path_signature(targets["mask"], hash_contents=hash_contents)
+    signatures["mask"] = None if auto_mask_manifest.is_file() else _path_signature(targets["mask"], hash_contents=True)
     return signatures
 
 
@@ -1070,45 +1070,74 @@ def _validate_nifti_bundle(
     }
 
 
+def _publish_nifti_gz(source: Path, target: Path, *, force: bool) -> None:
+    """Publish an independently readable gzip NIfTI without modifying the source."""
+    import nibabel as nib
+
+    if target.exists():
+        try:
+            if os.path.samefile(source, target):
+                return
+        except OSError:
+            pass
+        if not force:
+            raise FileExistsError(f"Refusing to overwrite existing file: {target}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(suffix=".nii.gz", dir=target.parent)
+    os.close(fd)
+    temporary = Path(name)
+    try:
+        if source.name.lower().endswith(".nii.gz"):
+            if not _try_cow_clone(source, temporary):
+                shutil.copyfile(source, temporary)
+        elif source.suffix.lower() == ".nii":
+            with source.open("rb") as src, gzip.open(temporary, "wb", compresslevel=1) as dst:
+                shutil.copyfileobj(src, dst, length=4 * 1024 * 1024)
+        else:
+            nib.save(nib.load(str(source)), str(temporary))
+        nib.load(str(temporary))
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _readable_mask_header(path: Path) -> bool:
+    import nibabel as nib
+
+    try:
+        return len(nib.load(str(path)).shape) == 3
+    except (OSError, ValueError, EOFError, nib.filebasedimages.ImageFileError):
+        return False
+
+
+def _cached_mask_matches(input_dir: Path, source: Path) -> bool:
+    """Check an automatic import's optional mask against the standard import manifest."""
+    published = input_dir / "nodif_brain_mask.nii.gz"
+    if not _readable_mask_header(published):
+        return False
+    manifest = _read_json_object(input_dir / "input_import_manifest.json") or {}
+    return ((manifest.get("source_signatures") or {}).get("mask") == _path_signature(source, hash_contents=True)
+            and (manifest.get("output_signatures") or {}).get("mask") == _path_signature(published, hash_contents=True))
+
+
 def _commit_validated_nifti_bundle(
     validated: dict[str, Any],
     targets: dict[str, Path],
     *,
     force: bool,
 ) -> None:
-    import nibabel as nib
     from shared.diffusion_io import commit_predecoded_nifti_cache
 
     source: Path = validated["source"]
     target = targets["dwi"]
     staged_cache_nii: Path | None = validated["staged_cache_nii"]
     expected_cache_bytes: int = validated["expected_cache_bytes"]
-    target.parent.mkdir(parents=True, exist_ok=True)
-    already_same = False
-    if target.exists():
-        try:
-            already_same = os.path.samefile(source, target)
-        except OSError:
-            already_same = False
-    if not already_same:
-        fd, name = tempfile.mkstemp(suffix=".nii.gz", dir=target.parent)
-        os.close(fd)
-        temporary = Path(name)
-        try:
-            if source.name.lower().endswith(".nii.gz"):
-                if not _try_cow_clone(source, temporary):
-                    shutil.copyfile(source, temporary)
-            else:
-                with source.open("rb") as src, gzip.open(temporary, "wb", compresslevel=1) as dst:
-                    shutil.copyfileobj(src, dst, length=4 * 1024 * 1024)
-            nib.load(str(temporary))
-            os.replace(temporary, target)
-        except Exception:
-            if staged_cache_nii is not None:
-                staged_cache_nii.unlink(missing_ok=True)
-            raise
-        finally:
-            temporary.unlink(missing_ok=True)
+    try:
+        _publish_nifti_gz(source, target, force=force)
+    except Exception:
+        if staged_cache_nii is not None:
+            staged_cache_nii.unlink(missing_ok=True)
+        raise
     if staged_cache_nii is not None:
         commit_predecoded_nifti_cache(target, staged_cache_nii, expected_cache_bytes)
     if validated["bval_has_bom"]:
@@ -1169,6 +1198,7 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
                 and (saved["plan"].get("command") or [])[:1] == (plan["command"] or [])[:1]
             ))
             and saved.get("output_signatures") == _output_signatures(targets, hash_contents=hash_outputs)
+            and (config.mask_path is None or _readable_mask_header(targets["mask"]))
             and (source_kind != "nrrd" or _nrrd_import_gradients_current(source, targets))
         ):
             if source_kind == "dicom":
@@ -1228,10 +1258,10 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
                 targets["input_dir"].mkdir(parents=True, exist_ok=True)
                 if source_sigs is not None:
                     _write_intent_marker(targets["input_dir"], source_sigs)
-                _copy_canonical_source(source, targets, force=config.force, dry_run=False)
+                _copy_canonical_source(source, targets, force=config.force, dry_run=False, copy_mask=config.mask_path is None)
                 if config.mask_path is not None:
                     targets["mask"].with_name("nodif_brain_mask.manifest.json").unlink(missing_ok=True)
-                    _copy_file(config.mask_path.expanduser().resolve(), targets["mask"], force=config.force)
+                    _publish_nifti_gz(config.mask_path.expanduser().resolve(), targets["mask"], force=config.force)
                 elif not same_canonical and (src_input / "nodif_brain_mask.nii.gz").is_file():
                     targets["mask"].with_name("nodif_brain_mask.manifest.json").unlink(missing_ok=True)
                 if config.force and not same_canonical:
@@ -1273,7 +1303,7 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
             _commit_validated_nifti_bundle(validated, targets, force=config.force)
             if config.mask_path is not None:
                 targets["mask"].with_name("nodif_brain_mask.manifest.json").unlink(missing_ok=True)
-                _copy_file(config.mask_path.expanduser().resolve(), targets["mask"], force=config.force)
+                _publish_nifti_gz(config.mask_path.expanduser().resolve(), targets["mask"], force=config.force)
             if config.force:
                 protected = {p.resolve() for p in (source, bval, bvec, metadata, config.mask_path) if p is not None and p.exists()}
                 _cleanup_stale_canonical_artifacts(
@@ -1346,7 +1376,7 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
                     copy_file_atomic(staged_targets["metadata"], targets["metadata"])
                 if config.mask_path is not None:
                     targets["mask"].with_name("nodif_brain_mask.manifest.json").unlink(missing_ok=True)
-                    _copy_file(config.mask_path.expanduser().resolve(), targets["mask"], force=config.force)
+                    _publish_nifti_gz(config.mask_path.expanduser().resolve(), targets["mask"], force=config.force)
                 if config.force:
                     protected = {config.mask_path.expanduser().resolve()} if config.mask_path is not None else set()
                     _cleanup_stale_canonical_artifacts(
@@ -1360,7 +1390,7 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
             command_result = _run(command, dry_run=False, cwd=None)
             if config.mask_path is not None:
                 targets["mask"].with_name("nodif_brain_mask.manifest.json").unlink(missing_ok=True)
-                _copy_file(config.mask_path.expanduser().resolve(), targets["mask"], force=config.force)
+                _publish_nifti_gz(config.mask_path.expanduser().resolve(), targets["mask"], force=config.force)
 
     manifest = {
         "kind": "slicerdsurfer_input_import_manifest",
@@ -1386,12 +1416,12 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
     return manifest
 
 
-def _copy_canonical_source(source: Path, targets: dict[str, Path], *, force: bool, dry_run: bool) -> None:
+def _copy_canonical_source(source: Path, targets: dict[str, Path], *, force: bool, dry_run: bool,
+                           copy_mask: bool = True) -> None:
     input_dir = source / "input" if (source / "input").is_dir() else source
-    optional = {
-        input_dir / "dwi.json": targets["metadata"],
-        input_dir / "nodif_brain_mask.nii.gz": targets["mask"],
-    }
+    optional = {input_dir / "dwi.json": targets["metadata"]}
+    if copy_mask:
+        optional[input_dir / "nodif_brain_mask.nii.gz"] = targets["mask"]
     if dry_run:
         return
     _clone_or_copy_file(input_dir / "data.nii.gz", targets["dwi"], force=force)

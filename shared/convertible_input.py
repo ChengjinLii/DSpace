@@ -53,10 +53,11 @@ def _matching_sidecars(nifti_path: Path) -> dict[str, Path]:
         mask_candidates.extend([f"{prefix}_mask.nii.gz", f"{prefix}_brain_mask.nii.gz"])
     mask_candidates.append("nodif_brain_mask.nii.gz")
     for mask_name in mask_candidates:
-        candidate = folder / mask_name
-        if candidate.is_file() and candidate.resolve() != nifti_path.resolve():
-            extra["mask_path"] = candidate
-            break
+        for name in (mask_name, mask_name.removesuffix(".gz")):
+            candidate = folder / name
+            if candidate.is_file() and candidate.resolve() != nifti_path.resolve():
+                extra["mask_path"] = candidate
+                return extra
     return extra
 
 
@@ -171,7 +172,10 @@ def prepare_convertible_root(
     ):
         try:
             saved = json.loads(receipt_path.read_text(encoding="utf-8"))
-            if saved.get("kind") == kind and saved.get("signature") == signature:
+            from shared.input_import import _cached_mask_matches
+
+            if (saved.get("kind") == kind and saved.get("signature") == signature
+                    and ("mask_path" not in extra or _cached_mask_matches(input_dir, extra["mask_path"]))):
                 if kind != "nrrd":
                     return dest_root
                 # Gradient frame (batch 2): bvecs imported before the fix from an oblique NRRD are imported again.

@@ -359,3 +359,63 @@ class DicomSelectionTests(unittest.TestCase):
             link.assert_not_called()
             copy.assert_not_called()
             self.assertFalse(output.exists())
+
+    def test_uncompressed_mask_is_published_as_gzip_and_an_old_invalid_copy_is_repaired(self):
+        from shared.input_import import _canonical_targets, _output_signatures
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root / "scanner"
+            folder.mkdir()
+            instance(folder / "one.dcm", "1.2.3.7", "DWI")
+            mask = root / "mask.nii"
+            array = np.arange(24, dtype=np.uint8).reshape(2, 3, 4) % 2
+            nib.save(nib.Nifti1Image(array, np.eye(4)), mask)
+            original = mask.read_bytes()
+            cfg = InputImportConfig(folder, root / "out", "s", source_kind="dicom", force=True,
+                                    backend="dcm2niix", dcm2niix_executable=Path("/converter"), mask_path=mask)
+            def convert(command, **kwargs):
+                self.outputs(Path(command[command.index("-o") + 1]), "data")
+                return {"returncode": 0}
+            with patch("shared.input_import._run", side_effect=convert):
+                receipt = prepare_inputs(cfg)
+                targets = _canonical_targets(cfg.subject_root)
+                np.testing.assert_array_equal(np.asanyarray(nib.load(targets["mask"]).dataobj), array)
+                self.assertTrue(prepare_inputs(cfg)["reused"])
+                targets["mask"].write_bytes(original)
+                receipt["output_signatures"] = _output_signatures(targets, hash_contents=True)
+                targets["manifest"].write_text(json.dumps(receipt), encoding="utf-8")
+                self.assertFalse(prepare_inputs(cfg).get("reused", False))
+                np.testing.assert_array_equal(np.asanyarray(nib.load(targets["mask"]).dataobj), array)
+                self.assertEqual(mask.read_bytes(), original)
+
+    def test_uncompressed_mask_sidecar_and_canonical_mask_override(self):
+        from shared.convertible_input import find_convertible_input, prepare_convertible_root
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            nii = root / "raw"
+            nii.mkdir()
+            self.outputs(nii, "scan")
+            mask = nii / "scan_mask.nii"
+            array = np.arange(24, dtype=np.uint8).reshape(2, 3, 4) % 2
+            nib.save(nib.Nifti1Image(array, np.eye(4)), mask)
+            self.assertEqual(find_convertible_input(nii)[3]["mask_path"], mask)
+            normalized = prepare_convertible_root(nii, "s", target_root=root / "first")
+            published_mask = normalized / "input/nodif_brain_mask.nii.gz"
+            np.testing.assert_array_equal(np.asanyarray(nib.load(published_mask).dataobj), array)
+            published_mask.write_bytes(mask.read_bytes())
+            prepare_convertible_root(nii, "s", target_root=normalized)
+            np.testing.assert_array_equal(np.asanyarray(nib.load(published_mask).dataobj), array)
+            stamp = mask.stat()
+            array[0, 0, 0] ^= 1
+            nib.save(nib.Nifti1Image(array, np.eye(4)), mask)
+            self.assertEqual(mask.stat().st_size, stamp.st_size)
+            os.utime(mask, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            prepare_convertible_root(nii, "s", target_root=normalized)
+            np.testing.assert_array_equal(np.asanyarray(nib.load(published_mask).dataobj), array)
+            override = root / "override.nii"
+            nib.save(nib.Nifti1Image(1 - array, np.eye(4)), override)
+            fresh = root / "second"
+            prepare_inputs(InputImportConfig(normalized, fresh, "s", source_kind="canonical", mask_path=override))
+            np.testing.assert_array_equal(np.asanyarray(nib.load(fresh / "input/nodif_brain_mask.nii.gz").dataobj), 1 - array)
