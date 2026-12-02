@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from shared.dicom_input import RECEIPT as DICOM_RECEIPT
+
 
 REQUIRED = ("data.nii.gz", "bvals", "bvecs")
 RECEIPT = "auto_convertible_import.json"
@@ -158,6 +160,8 @@ def prepare_convertible_root(
     kind, source_file, subject_root, extra = found
     dest_root = Path(target_root).expanduser().resolve() if target_root is not None else subject_root
     input_dir = dest_root / "input"
+    if (input_dir / DICOM_RECEIPT).exists():
+        raise FileExistsError("This workspace already contains a DICOM import; choose a different output workspace")
     receipt_path = input_dir / RECEIPT
     signature = _source_signature(source_file, extra)
     if (

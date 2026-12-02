@@ -115,6 +115,8 @@ def scan_series(root):
 
 def is_dicom_root(root):
     root = Path(root).expanduser()
+    if root.is_file():
+        return _dicom_file(root)
     if not root.is_dir() or all((root / "input" / name).is_file() for name in REQUIRED):
         return False
     for index, path in enumerate(_files(root, max_folders=256)):
@@ -125,9 +127,16 @@ def is_dicom_root(root):
     return False
 
 
-def _inventory(root):
-    return [{"path": path.relative_to(root).as_posix(), "size": path.stat().st_size,
-             "mtime_ns": path.stat().st_mtime_ns} for path in _files(root) if _dicom_file(path)]
+def _inventory(root, *, hash_contents=False):
+    entries = []
+    for path in _files(root):
+        if _dicom_file(path):
+            stat = path.stat()
+            entry = {"path": path.relative_to(root).as_posix(), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+            if hash_contents:
+                entry["sha256"] = _sha(path)
+            entries.append(entry)
+    return entries
 
 
 def _sha(path):
@@ -178,39 +187,74 @@ def _validate_converted(folder, *, canonicalize_vectors=False):
         np.savetxt(folder / "bvecs", vectors, fmt="%.17g")
 
 
+def _verified_dicom_import(target, root):
+    saved = json.loads((target / RECEIPT).read_text(encoding="utf-8"))
+    outputs = saved.get("output_sha256", {})
+    recorded = saved.get("source_inventory")
+    if (saved.get("kind") != "slicerdsurfer_auto_dicom_input" or not recorded or
+            not set(REQUIRED) <= set(outputs) or any(Path(name).name != name for name in outputs)):
+        raise ValueError("Incomplete or unsafe DICOM conversion receipt")
+
+    if any((target / name).is_symlink() or not (target / name).is_file() or _sha(target / name) != digest
+           for name, digest in outputs.items()):
+        raise ValueError("Previously converted DICOM input changed; refusing to reuse it")
+
+    version = saved.get("version", 1)
+    if version == 1 and "input_import_manifest.json" in outputs:
+        # Older automatic imports recorded the original folder in the companion manifest.
+        from shared.input_import import _recorded_source
+        manifest = json.loads((target / "input_import_manifest.json").read_text(encoding="utf-8"))
+        origin = _recorded_source(manifest)
+    elif version == 2:
+        origin = saved.get("source_root")
+    else:
+        raise ValueError("Unrecognized DICOM conversion receipt; use a new subject root")
+
+    same_source = bool(origin) and root == Path(origin)
+    if same_source:
+        matches = _inventory(root, hash_contents=version == 2) == recorded
+    else:
+        # A separately prepared workspace contains the published input but no scanner files.
+        matches = bool(origin) and root == target.parent and not any(_dicom_file(p) for p in _files(root))
+    if not matches:
+        raise ValueError("DICOM source changed after conversion; preserve the old input and use a new subject root")
+    return saved
+
+
 def prepare_dicom_root(root, subject_id, *, dcm2niix=None, log=None, target_root=None):
     root = Path(root).expanduser().resolve()
+    selected_instance = root.is_file() and _dicom_file(root)
+    if selected_instance:
+        root = root.parent
     dest_root = Path(target_root).expanduser().resolve() if target_root is not None else root
     target = dest_root / "input"
     receipt = target / RECEIPT
+    if not selected_instance and root != dest_root and (root / "input" / RECEIPT).is_file():
+        _verified_dicom_import(root / "input", root)
+        # The caller can read these canonical inputs while writing results elsewhere.
+        if not receipt.is_file():
+            return None
     if receipt.is_file():
-        saved = json.loads(receipt.read_text(encoding="utf-8"))
-        if saved.get("kind") != "slicerdsurfer_auto_dicom_input" or saved.get("source_inventory") != _inventory(root):
-            raise ValueError("DICOM source changed after conversion; preserve the old input and use a new subject root")
-        if (not set(REQUIRED) <= set(saved.get("output_sha256", {})) or
-                any(Path(name).name != name for name in saved["output_sha256"])):
-            raise ValueError("Incomplete or unsafe DICOM conversion receipt")
-        if any((target / name).is_symlink() or not (target / name).is_file() or _sha(target / name) != digest
-               for name, digest in saved["output_sha256"].items()):
-            raise ValueError("Previously converted DICOM input changed; refusing to reuse it")
-        return saved
-    if not is_dicom_root(root):
+        return _verified_dicom_import(target, root)
+    if not selected_instance and not is_dicom_root(root):
         return None
     if target.exists() or target.is_symlink():
         raise FileExistsError("DICOM import will not replace an existing input directory: " + str(target))
     dest_root.mkdir(parents=True, exist_ok=True)
-    original = _inventory(root)
+    original = _inventory(root, hash_contents=True)
     backend, executable = converter_path(dcm2niix)
     if log:
         log("[Input] Converting DICOM using " + backend + "; original files remain unchanged")
-    from shared.input_import import InputImportConfig, prepare_inputs
+    from shared.input_import import InputImportConfig, _dicom_inventory_signature, prepare_inputs
+    # dcm2niix imports this inventory as a whole; selected-series backends build their own signature.
+    signatures = {"dicom": _dicom_inventory_signature(root, original), "mask": None} if backend == "dcm2niix" else None
     with tempfile.TemporaryDirectory(prefix=".dds-dicom-", dir=dest_root) as temporary:
         staging = Path(temporary)
         result = prepare_inputs(InputImportConfig(source=root, subject_root=staging, subject_id=subject_id,
-            source_kind="dicom", backend=backend,
+            source_kind="dicom", backend=backend, source_signatures=signatures,
             dcm2niix_executable=executable if backend == "dcm2niix" else None))
         prepared = staging / "input"
-        if _inventory(root) != original:
+        if _inventory(root, hash_contents=True) != original:
             raise ValueError("DICOM source changed during conversion; prepared input was not published")
         result["plan"]["subject_root"] = str(dest_root)
         result["plan"]["canonical_layout"] = {key: str(dest_root / Path(value).relative_to(staging))
@@ -219,7 +263,7 @@ def prepare_dicom_root(root, subject_id, *, dcm2niix=None, log=None, target_root
                              for key, value in result["outputs"].items()}
         (prepared / "input_import_manifest.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         record = {"kind": "slicerdsurfer_auto_dicom_input", "status": "completed", "backend": backend,
-                  "source_inventory": original, "output_sha256": {
+                  "version": 2, "source_root": root.as_posix(), "source_inventory": original, "output_sha256": {
                       path.name: _sha(path) for path in prepared.iterdir() if path.is_file()},
                   "runtime_seconds": result["runtime_seconds"]}
         (prepared / RECEIPT).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

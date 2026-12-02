@@ -171,6 +171,9 @@ def resolve_subject_root_dir(base_path: Path, subject_id: str = "") -> Path:
         from shared.dicom_input import _dicom_file
 
         if _dicom_file(expanded_file):
+            # Keep an explicit scanner file distinct from an exported NIfTI/NRRD beside it.
+            if (expanded_file.parent / "input").is_dir() or find_convertible_input(expanded_file.parent) is not None:
+                return expanded_file
             return expanded_file.parent
         return candidate
 

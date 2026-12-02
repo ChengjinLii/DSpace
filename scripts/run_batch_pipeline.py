@@ -269,16 +269,17 @@ def discover_subjects(
         mode = str(inspected["mode"])
         if arranged:
             mode = f"{mode}+arranged"
-        # Duplicate key: the resolved root. Several legacy subjects share one folder (key adds the ID); a file
-        # that is input itself is its own key because two such files in one folder both report the folder as root.
+        # NIfTI/NRRD files can be independent acquisitions. DICOM instances select their scanner folder.
         if inspected["mode"] == "legacy_registered":
             key: object = ("legacy", subject_root, subject_id)
+        elif inspected["mode"] == "dicom":
+            key = ("dicom", subject_root)
         elif file_is_input:
             key = ("file", candidate)
         else:
             key = ("root", subject_root)
         accepted.append((len(subjects), candidate, key))
-        source_file = candidate if file_is_input and mode in {"nifti", "nrrd"} else None
+        source_file = candidate if file_is_input and mode in {"nifti", "nrrd", "dicom"} else None
         subjects.append(BatchSubject(subject_id, subject_root, source, mode, source_file))
         if not subject_list and inspected["mode"] != "legacy_registered":
             nested_roots.append(subjects[-1])
@@ -633,7 +634,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--subject-glob", default="*", help="Glob used under --batch-root when --subject-list is omitted.")
     parser.add_argument("--subject-list", type=Path, help=(
         "Each line is a subject folder (absolute or relative to --batch-root) or a subject ID. "
-        "A NIfTI or NRRD file path is also accepted. Spaces in names are preserved. "
+        "A NIfTI or NRRD file path is also accepted. A DICOM instance selects its folder once. "
+        "Spaces in names are preserved. "
         "An entry with no input of its own is looked up as <batch-root>/<entry name>. "
         "File inputs default to separate workspaces under <batch-root>/batch_outputs."))
     parser.add_argument('--subject-limit', type=_parse_jobs, help='Process the first N eligible subjects; default: all.')

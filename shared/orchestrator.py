@@ -3990,9 +3990,13 @@ def plan_subject_products(config: ProductOrchestratorConfig, *, write: bool = Tr
     from shared.pipeline import resolve_subject_root_dir
     subject_root = resolve_subject_root_dir(config.subject_root, config.subject_id).expanduser().resolve()
     from shared.convertible_input import find_convertible_input
+    from shared.dicom_input import is_dicom_root, converter_path
     convertible = find_convertible_input(subject_root)
+    selected_dicom_file = convertible is None and subject_root.is_file() and is_dicom_root(subject_root)
     if convertible is not None:
         subject_root = convertible[2]
+    elif selected_dicom_file:
+        subject_root = subject_root.parent
     output_root = config.output_root.expanduser().resolve() if config.output_root is not None else None
     layout = subject_layout(subject_root, output_root=output_root)
     run_name = normalize_run_name(config.run_name)
@@ -4000,8 +4004,7 @@ def plan_subject_products(config: ProductOrchestratorConfig, *, write: bool = Tr
     raw = _resolve_raw_inputs(subject_root, output_root)
     analysis_inputs = _resolve_analysis_inputs(subject_root, config.subject_id, output_root)
     raw_missing = _missing_file_labels(raw)
-    from shared.dicom_input import is_dicom_root, converter_path
-    dicom_pending = bool(raw_missing and not config.subject_root.is_file() and is_dicom_root(subject_root))
+    dicom_pending = selected_dicom_file or bool(raw_missing and convertible is None and is_dicom_root(subject_root))
     dicom_error = None
     if dicom_pending:
         try:
@@ -8062,15 +8065,6 @@ def run_subject_products(
                     if not config.subject_id.strip() or config.select_streamlines <= 0:
                         raise ValueError("subject_id is required and select_streamlines must be positive")
                     _normalize_targets(config)
-                    from shared.dicom_input import prepare_dicom_root
-                    dicom_record = prepare_dicom_root(
-                        config.subject_root,
-                        config.subject_id,
-                        log=log,
-                        target_root=target_workspace,
-                    )
-                    if dicom_record is not None and target_workspace is not None:
-                        config = replace(config, subject_root=target_workspace)
                     if find_convertible_input(config.subject_root) is not None:
                         mrconvert_exe = None
                         if config.mrtrix_bin_dir is not None:
@@ -8088,6 +8082,16 @@ def run_subject_products(
                         )
                         if prepared_root != config.subject_root.expanduser().resolve():
                             config = replace(config, subject_root=prepared_root)
+                    else:
+                        from shared.dicom_input import prepare_dicom_root
+                        dicom_record = prepare_dicom_root(
+                            config.subject_root,
+                            config.subject_id,
+                            log=log,
+                            target_root=target_workspace,
+                        )
+                        if dicom_record is not None:
+                            config = replace(config, subject_root=target_workspace or lock_base)
                 elif config.subject_root.is_file() and config.output_root is None:
                     # Keep the selected image for planning, but put outputs beside it.
                     config = replace(config, output_root=config.subject_root.parent / "outputs")

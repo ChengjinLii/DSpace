@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -130,3 +131,118 @@ class DicomSelectionTests(unittest.TestCase):
                     prepare_inputs(cfg)
                 self.assertEqual(previous.read_bytes(), b"previous input")
                 self.assertFalse((dest/"input_import_manifest.json").exists())
+
+    def test_mixed_folder_matches_discovery_and_explicit_dicom_file(self):
+        from shared.orchestrator import ProductOrchestratorConfig, run_subject_products
+        from shared.pipeline import inspect_subject_directory
+        from scripts.run_batch_pipeline import discover_subjects
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "mixed"
+            source.mkdir()
+            file = source / "scan.dcm"
+            instance(file, "1.2.3.1", "DWI")
+            self.outputs(source, "export")
+            listed = root / "subjects.txt"
+            listed.write_text(str(file))
+            subjects, skipped = discover_subjects(root, subject_list=listed)
+            self.assertFalse(skipped)
+            self.assertEqual(subjects[0].source_file, file)
+            self.assertEqual(inspect_subject_directory(source, "subject")["mode"], "nifti")
+            second = source / "second.dcm"
+            instance(second, "1.2.3.1", "DWI")
+            listed.write_text("\n".join(map(str, (file, second, source))))
+            subjects, skipped = discover_subjects(root, subject_list=listed)
+            self.assertEqual([(s.mode, s.source_file) for s in subjects], [("dicom", file), ("nifti", None)])
+            self.assertEqual([Path(row["path"]) for row in skipped], [second])
+
+            def convert(command, **kwargs):
+                self.outputs(Path(command[command.index("-o") + 1]), "data")
+                return {"returncode": 0}
+
+            with patch("shared.dicom_input.converter_path", return_value=("dcm2niix", Path("/converter"))), \
+                    patch("shared.input_import._run", side_effect=convert) as converter, \
+                    patch("shared.orchestrator._run_subject_products_impl") as products:
+                for selected, receipt in ((source, "auto_convertible_import.json"), (file, "auto_dicom_import.json")):
+                    dest = root / receipt[:-5]
+                    run_subject_products(ProductOrchestratorConfig(
+                        "subject", selected, ("validation",), execute=True, output_root=dest / "outputs"))
+                    self.assertEqual(products.call_args.args[0].subject_root, dest)
+                    self.assertTrue((dest / "input" / receipt).is_file())
+                self.assertEqual(converter.call_count, 1)
+                # An explicit export must not overwrite a previously converted scanner input.
+                with self.assertRaisesRegex(FileExistsError, "DICOM import"):
+                    run_subject_products(ProductOrchestratorConfig(
+                        "subject", source, ("validation",), execute=True, output_root=dest / "outputs"))
+
+                # The inverse case: an export already staged beside the original scanner files.
+                run_subject_products(ProductOrchestratorConfig("subject", source, ("validation",), execute=True))
+                with self.assertRaisesRegex(FileExistsError, "existing input directory"):
+                    run_subject_products(ProductOrchestratorConfig("subject", file, ("validation",), execute=True))
+                fresh = root / "new_workspace"
+                run_subject_products(ProductOrchestratorConfig(
+                    "subject", file, ("validation",), execute=True, output_root=fresh / "outputs"))
+                self.assertTrue((fresh / "input/auto_dicom_import.json").is_file())
+
+    def test_verified_workspace_and_legacy_receipt_reuse(self):
+        from shared.dicom_input import prepare_dicom_root, RECEIPT
+
+        def convert(command, **kwargs):
+            self.outputs(Path(command[command.index("-o") + 1]), "data")
+            return {"returncode": 0}
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, dest = root / "scanner", root / "workspace"
+            source.mkdir()
+            file = source / "scan.dcm"
+            instance(file, "1.2.3.1", "DWI")
+            with patch("shared.dicom_input.converter_path", return_value=("dcm2niix", Path("/converter"))), \
+                    patch("shared.input_import._run", side_effect=convert) as converter:
+                record = prepare_dicom_root(source, "subject", target_root=dest)
+                self.assertEqual(prepare_dicom_root(source, "subject", target_root=dest), record)
+            self.assertEqual(converter.call_count, 1)
+            self.assertEqual(prepare_dicom_root(dest, "subject"), record)
+            self.assertIsNone(prepare_dicom_root(dest, "subject", target_root=root / "elsewhere"))
+            original, stat = file.read_bytes(), file.stat()
+            modified = original.replace(b"DWI", b"DTI")
+            self.assertNotEqual(original, modified)
+            file.write_bytes(modified)
+            os.utime(file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            with self.assertRaisesRegex(ValueError, "source changed"):
+                prepare_dicom_root(source, "subject", target_root=dest)
+
+            file.write_bytes(original)
+            os.utime(file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            legacy = dict(record)
+            del legacy["version"], legacy["source_root"]
+            legacy["source_inventory"] = [{k: v for k, v in row.items() if k != "sha256"}
+                                          for row in record["source_inventory"]]
+            (dest / "input" / RECEIPT).write_text(json.dumps(legacy), encoding="utf-8")
+            self.assertEqual(prepare_dicom_root(source, "subject", target_root=dest), legacy)
+            other = root / "different"
+            source.rename(other)
+            with self.assertRaisesRegex(ValueError, "source changed"):
+                prepare_dicom_root(other, "subject", target_root=dest)
+            self.assertEqual(prepare_dicom_root(dest, "subject"), legacy)
+            (dest / "input/bvals").write_text("changed")
+            with self.assertRaisesRegex(ValueError, "converted DICOM input changed"):
+                prepare_dicom_root(dest, "subject", target_root=root / "elsewhere")
+
+    def test_selected_series_signature_detects_replacement_with_preserved_timestamps(self):
+        from shared.input_import import dicom_source_signature
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / "scan.dcm"
+            instance(path, "1.2.3.1", "DWI")
+            series = scan_series(folder)[0]
+            def signatures():
+                return [dicom_source_signature(folder, selection) for selection in (None, series)]
+            before = signatures()
+            stat = path.stat()
+            payload = path.read_bytes().replace(b"DWI", b"DTI")
+            path.write_bytes(payload)
+            os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            for old, new in zip(before, signatures()):
+                self.assertNotEqual(old["inventory_sha256"], new["inventory_sha256"])

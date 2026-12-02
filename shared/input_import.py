@@ -542,19 +542,17 @@ def _path_signature(path: Path | None) -> dict[str, Any] | None:
 
 
 def dicom_source_signature(folder: Path, series: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """D3.1: a stat-only signature of a DICOM source (no pixel data is read).
+    """Fingerprint scanner files in an import job, restricted to the selected series when provided.
 
-    ``series`` (a ``scan_series`` entry: ``uid`` and ``paths``) names the one series that the tile import
-    converts; without it the signature covers every DICOM file in the folder. Run it in an import job,
-    never on the GUI thread: it lists and stats every file.
+    Stream file contents off the GUI thread so replacements with preserved timestamps are detected.
     """
+    from shared.dicom_input import _inventory, _sha
+
     root = Path(folder).expanduser().resolve()
     if series is None:
-        from shared.dicom_input import _inventory
-
         if not root.is_dir():
             raise FileNotFoundError(f"DICOM folder not found: {root}")
-        entries = _inventory(root)
+        entries = _inventory(root, hash_contents=True)
         series_uid = None
     else:
         entries = []
@@ -565,9 +563,14 @@ def dicom_source_signature(folder: Path, series: Mapping[str, Any] | None = None
                 relative = path.relative_to(root).as_posix()
             except ValueError:
                 relative = path.as_posix()
-            entries.append({"path": relative, "size": int(stat.st_size), "mtime_ns": int(stat.st_mtime_ns)})
+            entries.append({"path": relative, "size": int(stat.st_size), "mtime_ns": int(stat.st_mtime_ns),
+                            "sha256": _sha(path)})
         entries.sort(key=lambda entry: entry["path"])
         series_uid = str(series.get("uid") or "")
+    return _dicom_inventory_signature(root, entries, series_uid)
+
+
+def _dicom_inventory_signature(root, entries, series_uid=None):
     canonical = json.dumps(entries, sort_keys=True, separators=(",", ":"))
     return {
         "folder": root.as_posix(),
