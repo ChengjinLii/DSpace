@@ -524,7 +524,7 @@ def _select_backend(
     raise ValueError(f"Unsupported source kind: {source_kind}")
 
 
-def _path_signature(path: Path | None) -> dict[str, Any] | None:
+def _path_signature(path: Path | None, *, hash_contents: bool = False) -> dict[str, Any] | None:
     if path is None:
         return None
     try:
@@ -534,11 +534,11 @@ def _path_signature(path: Path | None) -> dict[str, Any] | None:
         stat = resolved.stat()
     except OSError:
         return None
-    return {
-        "path": resolved.as_posix(),
-        "size": int(stat.st_size),
-        "mtime_ns": int(stat.st_mtime_ns),
-    }
+    signature = {"path": resolved.as_posix(), "size": int(stat.st_size), "mtime_ns": int(stat.st_mtime_ns)}
+    if hash_contents:
+        from shared.dicom_input import _sha
+        signature["sha256"] = _sha(resolved)
+    return signature
 
 
 def dicom_source_signature(folder: Path, series: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -570,6 +570,26 @@ def dicom_source_signature(folder: Path, series: Mapping[str, Any] | None = None
     return _dicom_inventory_signature(root, entries, series_uid)
 
 
+def _verify_dicom_source(config: InputImportConfig, signatures: Mapping[str, Any]) -> None:
+    """Recheck the scanner directory before returning cached data or publishing a staged conversion."""
+    origin = config.source
+    current = None
+    selected = config.dicom_series
+    if selected:
+        from shared.dicom_input import scan_series
+
+        origin = Path(selected["source"]).expanduser().resolve()
+        uid = selected["series_instance_uid"]
+        current = next((entry for entry in scan_series(origin) if entry["uid"] == uid), None)
+        paths = [origin / name for name in selected["instances"]]
+        if (not current or len(current["paths"]) != len(paths) or set(current["paths"]) != set(paths)
+                or (selected.get("study_instance_uid") and current["study_uid"] != selected["study_instance_uid"])):
+            raise ValueError("Selected DICOM series changed since scanning; rescan the folder and select the series again.")
+    expected = signatures["dicom"]
+    if dicom_source_signature(origin, current if expected["series_uid"] else None) != expected:
+        raise ValueError("DICOM source changed during import; rescan the folder before retrying.")
+
+
 def _dicom_inventory_signature(root, entries, series_uid=None):
     canonical = json.dumps(entries, sort_keys=True, separators=(",", ":"))
     return {
@@ -587,7 +607,7 @@ def _import_source_signatures(
 ) -> dict[str, Any] | None:
     if config.output_kind != "canonical-nifti":
         return None
-    mask_sig = _path_signature(config.mask_path)
+    mask_sig = _path_signature(config.mask_path, hash_contents=source_kind == "dicom")
     if source_kind == "dicom":
         return {"dicom": dicom_source_signature(source), "mask": mask_sig}
     if source_kind == "canonical":
@@ -616,13 +636,13 @@ def _import_source_signatures(
     }
 
 
-def _output_signatures(targets: dict[str, Path]) -> dict[str, Any]:
+def _output_signatures(targets: dict[str, Path], *, hash_contents: bool = False) -> dict[str, Any]:
     signatures = {
-        key: _path_signature(targets[key])
+        key: _path_signature(targets[key], hash_contents=hash_contents)
         for key in ("dwi", "bvals", "bvecs", "metadata")
     }
     auto_mask_manifest = targets["mask"].with_name("nodif_brain_mask.manifest.json")
-    signatures["mask"] = None if auto_mask_manifest.is_file() else _path_signature(targets["mask"])
+    signatures["mask"] = None if auto_mask_manifest.is_file() else _path_signature(targets["mask"], hash_contents=hash_contents)
     return signatures
 
 
@@ -676,7 +696,7 @@ def import_source_signatures(
         if config.output_kind != "canonical-nifti":
             raise ValueError("A subject folder can be chosen only for a canonical NIfTI import.")
         signatures: dict[str, Any] | None = {"dicom": dicom_source_signature(source, dicom_series),
-                                             "mask": _path_signature(config.mask_path)}
+                                             "mask": _path_signature(config.mask_path, hash_contents=True)}
     else:
         signatures = _import_source_signatures(config, source, source_kind)
     if signatures is None:
@@ -1115,6 +1135,7 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
     source = config.source.expanduser().resolve()
     source_kind = plan["source_kind"]
     backend = plan["backend"]
+    hash_outputs = source_kind == "dicom" and config.output_kind == "canonical-nifti"
     if source_kind == "dicom" and config.dicom_series is None and not config.dry_run:
         from shared.dicom_input import scan_series
         series = scan_series(source)
@@ -1143,11 +1164,16 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
             and saved.get("status") == "completed"
             and saved.get("source_signatures") == source_sigs
             and isinstance(saved.get("output_signatures"), dict)
-            and saved.get("output_signatures") == _output_signatures(targets)
+            and (source_kind != "dicom" or (
+                (saved.get("plan") or {}).get("backend") == backend
+                and (saved["plan"].get("command") or [])[:1] == (plan["command"] or [])[:1]
+            ))
+            and saved.get("output_signatures") == _output_signatures(targets, hash_contents=hash_outputs)
             and (source_kind != "nrrd" or _nrrd_import_gradients_current(source, targets))
         ):
             if source_kind == "dicom":
                 from shared.dicom_input import _validate_converted
+                _verify_dicom_source(config, source_sigs)
                 try:
                     _validate_converted(targets["input_dir"])
                 except Exception:
@@ -1301,6 +1327,7 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
                 if source_kind == "dicom":
                     from shared.dicom_input import _validate_converted
                     _validate_converted(stage_dir, canonicalize_vectors=True)
+                    _verify_dicom_source(config, source_sigs)
                 if config.mask_path is not None and staged_targets["dwi"].is_file():
                     import nibabel as nib
 
@@ -1352,7 +1379,7 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
         },
         **({"source_signatures": source_sigs} if source_sigs is not None else {}),
         **({"gradient_frame": gradient_receipt} if gradient_receipt is not None else {}),
-        **({"output_signatures": _output_signatures(targets)} if not config.dry_run else {}),
+        **({"output_signatures": _output_signatures(targets, hash_contents=hash_outputs)} if not config.dry_run else {}),
     }
     if not config.dry_run:
         _write_manifest_atomic(targets["manifest"], manifest)
@@ -1490,7 +1517,8 @@ def import_dicom_series(config: InputImportConfig, series: Mapping[str, Any]) ->
         signatures = import_source_signatures(config, dicom_series=series)
     with windows_ascii_temp_dir(prefix="dspace-series-") as staged:
         to_copy = []
-        for index, original in enumerate(series["paths"]):
+        paths_to_stage = () if config.dry_run else series["paths"]
+        for index, original in enumerate(paths_to_stage):
             target = staged / f"{index:08d}.dcm"
             try:
                 os.link(original, target)
@@ -1514,6 +1542,7 @@ def import_dicom_series(config: InputImportConfig, series: Mapping[str, Any]) ->
         provenance = {
             "source": str(config.source),
             "series_instance_uid": series["uid"],
+            "study_instance_uid": series.get("study_uid"),
             "instances": [str(path.relative_to(config.source)) for path in series["paths"]],
         }
         return prepare_inputs(replace(config, source=staged, source_signatures=signatures, dicom_series=provenance))

@@ -138,7 +138,7 @@ class DicomSelectionTests(unittest.TestCase):
         from scripts.run_batch_pipeline import discover_subjects
 
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             source = root / "mixed"
             source.mkdir()
             file = source / "scan.dcm"
@@ -246,3 +246,116 @@ class DicomSelectionTests(unittest.TestCase):
             os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
             for old, new in zip(before, signatures()):
                 self.assertNotEqual(old["inventory_sha256"], new["inventory_sha256"])
+
+    def test_conflicting_studies_cannot_be_grouped_under_a_shared_series_uid(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            instance(folder / "one.dcm", "1.2.3.7", "DWI", study="1.2.3.1")
+            instance(folder / "two.dcm", "1.2.3.7", "DWI", study="1.2.3.2")
+            with self.assertRaisesRegex(ValueError, "multiple studies"):
+                scan_series(folder)
+
+    def test_series_changed_after_selection_does_not_replace_previous_inputs(self):
+        from shared.input_import import import_dicom_series
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root / "source"
+            folder.mkdir()
+            instance(folder / "one.dcm", "1.2.3.7", "DWI")
+            chosen = scan_series(folder)[0]
+            cfg = InputImportConfig(folder, root / "out", "s", source_kind="dicom",
+                                    backend="dcm2niix", dcm2niix_executable=Path("/converter"), force=True)
+
+            def convert(command, **kwargs):
+                self.outputs(Path(command[command.index("-o") + 1]), "data")
+                return {"returncode": 0}
+
+            with patch("shared.input_import._run", side_effect=convert) as run:
+                import_dicom_series(cfg, chosen)
+                target = cfg.subject_root / "input"
+                previous = {p.name: p.read_bytes() for p in target.iterdir()}
+                instance(folder / "new.dcm", "1.2.3.7", "DWI")
+                with self.assertRaisesRegex(ValueError, "rescan"):
+                    import_dicom_series(cfg, chosen)
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual({p.name: p.read_bytes() for p in target.iterdir()}, previous)
+
+                current = scan_series(folder)[0]
+                def add_during_conversion(command, **kwargs):
+                    instance(folder / "late.dcm", "1.2.3.7", "DWI")
+                    return convert(command, **kwargs)
+                run.side_effect = add_during_conversion
+                with self.assertRaisesRegex(ValueError, "rescan"):
+                    import_dicom_series(cfg, current)
+                self.assertEqual({p.name: p.read_bytes() for p in target.iterdir()}, previous)
+
+    def test_dicom_reuse_checks_gradient_bytes_and_requested_converter(self):
+        from dataclasses import replace
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root / "source"
+            folder.mkdir()
+            instance(folder / "one.dcm", "1.2.3.7", "DWI")
+            config = InputImportConfig(folder, root / "out", "s", source_kind="dicom", force=True,
+                                       backend="dcm2niix", dcm2niix_executable=Path("/converter"))
+            def convert(command, **kwargs):
+                self.outputs(Path(command[command.index("-o") + 1]), "data")
+                return {"returncode": 0}
+
+            with patch("shared.input_import._run", side_effect=convert) as run:
+                prepare_inputs(config)
+                self.assertTrue(prepare_inputs(config)["reused"])
+                path = config.subject_root / "input/bvecs"
+                original, stamp = path.read_bytes(), path.stat()
+                rows = original.splitlines(keepends=True)
+                changed = rows[1] + rows[0] + rows[2]
+                self.assertNotEqual(original, changed)
+                path.write_bytes(changed)
+                os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                self.assertFalse(prepare_inputs(config).get("reused", False))
+                self.assertEqual(path.read_bytes(), original)
+                receipt = path.with_name("input_import_manifest.json")
+                legacy = json.loads(receipt.read_text(encoding="utf-8"))
+                for signature in legacy["output_signatures"].values():
+                    if signature is not None:
+                        signature.pop("sha256")
+                receipt.write_text(json.dumps(legacy), encoding="utf-8")
+                self.assertFalse(prepare_inputs(config).get("reused", False))
+                self.assertTrue(prepare_inputs(config)["reused"])
+                different_converter = replace(config, dcm2niix_executable=Path("/new-converter"))
+                self.assertFalse(prepare_inputs(different_converter).get("reused", False))
+                self.assertEqual(run.call_count, 4)
+
+    def test_folder_changes_during_whole_study_conversion_are_not_published(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root / "scanner"
+            folder.mkdir()
+            instance(folder / "one.dcm", "1.2.3.7", "DWI")
+            cfg = InputImportConfig(folder, root / "out", "s", source_kind="dicom",
+                                    backend="dcm2niix", dcm2niix_executable=Path("/converter"))
+            def convert(command, **kwargs):
+                self.outputs(Path(command[command.index("-o") + 1]), "data")
+                instance(folder / "two.dcm", "1.2.3.7", "DWI")
+                return {"returncode": 0}
+            with patch("shared.input_import._run", side_effect=convert), self.assertRaisesRegex(ValueError, "rescan"):
+                prepare_inputs(cfg)
+            self.assertFalse((cfg.subject_root / "input/data.nii.gz").exists())
+            self.assertFalse((cfg.subject_root / "input/input_import_manifest.json").exists())
+
+    def test_selected_series_dry_run_does_not_stage_scanner_files(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            folder = root / "scanner"
+            folder.mkdir()
+            instance(folder / "one.dcm", "1.2.3.7", "DWI")
+            output = root / "out"
+            args = ["--source", str(folder), "--subject-root", str(output), "--subject-id", "s",
+                    "--dicom-series-uid", "1.2.3.7", "--dcm2niix", "/converter", "--dry-run"]
+            with patch("os.link") as link, patch("shutil.copyfile") as copy, contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(args), 0)
+            self.assertEqual(json.loads(out.getvalue())["plan"]["dicom_series"]["instances"], ["one.dcm"])
+            link.assert_not_called()
+            copy.assert_not_called()
+            self.assertFalse(output.exists())

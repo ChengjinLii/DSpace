@@ -93,9 +93,10 @@ def scan_series(root):
         uid = str(header.get("SeriesInstanceUID") or "")
         if not uid:
             continue
+        study_uid = str(header.get("StudyInstanceUID") or "")
         entry = series.setdefault(uid, {
             "uid": uid,
-            "study_uid": str(header.get("StudyInstanceUID") or ""),
+            "study_uid": study_uid,
             "description": str(header.get("SeriesDescription") or header.get("ProtocolName") or uid),
             "number": str(header.get("SeriesNumber") or ""),
             "acquisition_time": str(header.get("AcquisitionTime") or ""),
@@ -103,6 +104,10 @@ def scan_series(root):
             "frames": 0,
             "paths": [],
         })
+        if study_uid:
+            if entry["study_uid"] and entry["study_uid"] != study_uid:
+                raise ValueError(f"DICOM series {uid} occurs in multiple studies; separate the source studies before import.")
+            entry["study_uid"] = study_uid
         hint = _series_hint(header)
         if hint == "diffusion_candidate" or entry["hint"] == "unclassified":
             entry["hint"] = hint
