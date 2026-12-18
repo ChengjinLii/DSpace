@@ -264,7 +264,7 @@ def _allocate_prediction_probability(
     """Allocate CPU probability buffer in full float32 precision, using disk-backed memmap under tight host RAM."""
     avail = query_host_available_ram_bytes() if avail_ram_bytes is None else int(avail_ram_bytes)
     fp32_bytes = int(np.prod(shape, dtype=np.int64)) * 4
-    use_memmap = avail > 0 and (
+    use_memmap = (
         avail < _DDPARCEL_PROB_MEMMAP_RAM_THRESHOLD_BYTES
         or fp32_bytes > int(avail * 0.60)
     )

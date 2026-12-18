@@ -1578,7 +1578,7 @@ def _run_fused_mppca_gibbs(
             log("[Preproc:DIPY] " + message)
 
     source_img = nib.load(mppca_cmd[2])
-    data = source_img.get_fdata(dtype=np.float32)
+    data = source_img.get_fdata(dtype=np.float32, caching="unchanged")
     if data.ndim != 4:
         raise ValueError(f"DIPY preprocessing expects a 4D DWI image, got shape {data.shape}")
     resolved_dev = resolve_dipy_accel_device(device)
@@ -1595,7 +1595,7 @@ def _run_fused_mppca_gibbs(
     from shared.hardware_adapt import GIB, query_host_available_ram_bytes
 
     avail_ram = query_host_available_ram_bytes()
-    gibbs_inplace = avail_ram > 0 and avail_ram < max(3 * int(denoised.nbytes), 10 * GIB)
+    gibbs_inplace = avail_ram < max(3 * int(denoised.nbytes), 10 * GIB)
     with ThreadPoolExecutor(max_workers=3) as io_pool:
         fut_noise = io_pool.submit(_save_float32, sigma, source_img, Path(mppca_cmd[4]))
         fut_denoised = io_pool.submit(_save_float32, denoised, source_img, Path(mppca_cmd[3]))
@@ -1640,7 +1640,7 @@ def _run_dipy_step(
     except Exception as exc:
         raise RuntimeError("DIPY preprocessing requires nibabel, numpy, and dipy.") from exc
     source_img = nib.load(command[2])
-    data = source_img.get_fdata(dtype=np.float32)
+    data = source_img.get_fdata(dtype=np.float32, caching="unchanged")
     if data.ndim != 4:
         raise ValueError(f"DIPY preprocessing expects a 4D DWI image, got shape {data.shape}")
     emit(f"Loaded {command[2]} shape={data.shape}")

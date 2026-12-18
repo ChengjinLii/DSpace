@@ -19,7 +19,7 @@ from typing import Any, Callable, Optional
 import sys
 from shared.pipeline import RawInputBundle
 from shared.cohort_schedule import scheduled_stage
-from shared.numeric_threads import dki_threads
+from shared.numeric_threads import available_cpu_count, dki_threads
 
 if sys.platform == "darwin":
     try:
@@ -796,26 +796,22 @@ def _resolve_dki_fork_workers(config: DkiConfig) -> int:
     # POSIX fork() futex deadlocks in forked children. Fall back to spawn workers instead.
     if sys.modules.get("torch") is not None:
         return 1
-    try:
-        avail = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        avail = os.cpu_count() or 1
+    avail = available_cpu_count()
     ram_cap: int | None = None
     try:
         from shared.hardware_adapt import GIB, query_host_available_ram_bytes
 
         avail_b = query_host_available_ram_bytes()
-        if avail_b > 0:
-            avail_gib = float(avail_b) / float(GIB)
-            # Fork workers share masked_unscaled and runtime pages via CoW;
-            # each worker only needs ~25-32 MiB private scratch per chunk.
-            # Strictly throttle to 1 worker under tight (<1 GiB) available RAM.
-            if avail_gib < 1.0:
-                ram_cap = 1
-            elif avail_gib < 2.0:
-                ram_cap = max(1, int(avail_gib // 0.25))
-            else:
-                ram_cap = max(1, int(avail_gib // 0.025))
+        avail_gib = float(avail_b) / float(GIB)
+        # Fork workers share masked_unscaled and runtime pages via CoW;
+        # each worker only needs ~25-32 MiB private scratch per chunk.
+        # Strictly throttle to 1 worker under tight (<1 GiB) available RAM.
+        if avail_gib < 1.0:
+            ram_cap = 1
+        elif avail_gib < 2.0:
+            ram_cap = max(1, int(avail_gib // 0.25))
+        else:
+            ram_cap = max(1, int(avail_gib // 0.025))
     except Exception:
         ram_cap = None
     if config.num_threads is not None:
@@ -848,10 +844,7 @@ def _resolve_dki_spawn_workers(config: DkiConfig) -> int:
         or not Path(main_file).is_file()
     ):
         return 1
-    try:
-        avail = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        avail = os.cpu_count() or 1
+    avail = available_cpu_count()
     max_spawn = 4
     if sys.platform.startswith("linux"):
         try:
@@ -1328,7 +1321,7 @@ def _compute_maps(config: DkiConfig, paths: dict[str, Path], log):
             export_workers = (
                 1
                 if available_ram_bytes() < 256 * 1024 * 1024
-                else min(8, max(1, os.cpu_count() or 1), len(export_jobs))
+                else min(8, available_cpu_count(), len(export_jobs))
             )
             if export_workers > 1 and len(flat_indices) >= 1024:
                 with ThreadPoolExecutor(max_workers=export_workers) as export_pool:

@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from functools import wraps
 import os
+import sys
 
 
 def reserved_stage_cpus():
@@ -19,6 +20,19 @@ def reserved_stage_cpus():
     return count if count >= 1 else None
 
 
+def available_cpu_count(*, limits=None):
+    """Bound automatic CPU parallelism by process affinity and Linux quotas."""
+    try:
+        count = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        count = os.cpu_count() or 1
+    if limits is None and sys.platform.startswith("linux"):
+        from shared.hardware_adapt import linux_cgroup_limits
+
+        limits = linux_cgroup_limits()
+    return max(1, min(count, (limits or {}).get("cpu_limit") or count))
+
+
 def effective_cpu_threads(requested=None, *, default=8):
     """Resolve effective CPU worker/thread count respecting stage reservations and host cores."""
     if requested is not None and int(requested) >= 1:
@@ -26,7 +40,7 @@ def effective_cpu_threads(requested=None, *, default=8):
     reserved = reserved_stage_cpus()
     if reserved is not None:
         return int(reserved)
-    return max(1, min(os.cpu_count() or 4, int(default)))
+    return max(1, min(available_cpu_count(), int(default)))
 
 
 @contextmanager

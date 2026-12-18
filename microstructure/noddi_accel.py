@@ -663,16 +663,22 @@ def _resolve_noddi_cpu_workers(nthreads: int, *, auto_nthreads: bool, n_vox: int
     numerical parity. Windows, macOS, small volumes, and low-RAM hosts keep ThreadPoolExecutor.
     """
     req = max(1, int(nthreads))
+    auto_workers = auto_nthreads and not os.environ.get("SLICERDSPACE_STAGE_CPUS")
+    if auto_workers:
+        from shared.hardware_adapt import GIB, query_host_available_ram_bytes
+        from shared.numeric_threads import available_cpu_count
+
+        # Each parallel bucket materializes its own Y_d, estimates and residuals.
+        if query_host_available_ram_bytes() < GIB:
+            return 1, False
+        avail = available_cpu_count() if sys.platform.startswith("linux") else req
+        req = min(req, avail)
     fork_ok = _is_linux_fork_safe() and n_vox >= 4096 and n_dirs >= 2
     if not fork_ok:
         return max(1, min(req, n_dirs)), False
 
     workers = req
-    if auto_nthreads and not os.environ.get("SLICERDSPACE_STAGE_CPUS"):
-        try:
-            avail = len(os.sched_getaffinity(0))
-        except (AttributeError, OSError):
-            avail = os.cpu_count() or 1
+    if auto_workers:
         try:
             from shared.hardware_adapt import host_total_ram_gib
 

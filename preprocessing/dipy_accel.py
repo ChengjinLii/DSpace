@@ -562,17 +562,14 @@ def _solve_mppca_batch_torch(
 # 3.0-3.2 GB / 28-39 s and 2.1-2.3 GB / 29-42 s; in each interleaved pair the smaller batch was not
 # slower. The denoised output differs by at most 6e-7 of the signal maximum (31, 100 and 288 volumes).
 # 192 MiB gives 268 patches at <= 125 volumes and
-# 116 at 288. The batch is cut in whole x-rows of patch centres, so one call holds at least one row
-# (``nx_c`` patches) even when that exceeds the budget. Only the float32 accumulation order changes.
+# 116 at 288. Split wider rows during the solve, then accumulate the whole row in order.
 MPPCA_CPU_BATCH_BYTES = 192 * MIB
-_MPPCA_CPU_MIN_PATCH_BATCH = 64
+_MPPCA_CPU_MIN_PATCH_BATCH = 1
 _MPPCA_CPU_MAX_PATCH_BATCH = 2048  # the former fixed batch; no input gets a larger batch than before
 
 
 def _low_ram_worker_cap(avail_ram_bytes: int) -> Optional[int]:
     """Return a conservative CPU worker ceiling for tight available host RAM, or None when ample."""
-    if avail_ram_bytes <= 0:
-        return None
     if avail_ram_bytes < 2 * GIB:
         return 1
     if avail_ram_bytes < 3 * GIB:
@@ -587,13 +584,12 @@ def _low_ram_worker_cap(avail_ram_bytes: int) -> Optional[int]:
 def _mppca_cpu_batch_bytes(avail_ram_bytes: Optional[int] = None) -> int:
     """Return per-worker CPU MP-PCA byte budget, scaling down only when available host RAM < 10 GiB."""
     avail = query_host_available_ram_bytes() if avail_ram_bytes is None else int(avail_ram_bytes)
-    if avail > 0:
-        if avail < 2 * GIB:
-            return 32 * MIB
-        if avail < 6 * GIB:
-            return 64 * MIB
-        if avail < 10 * GIB:
-            return 96 * MIB
+    if avail < 2 * GIB:
+        return 32 * MIB
+    if avail < 6 * GIB:
+        return 64 * MIB
+    if avail < 10 * GIB:
+        return 96 * MIB
     return MPPCA_CPU_BATCH_BYTES
 
 
@@ -601,13 +597,31 @@ def _mppca_cpu_patch_batch(dim: int, num_samples: int, *, batch_bytes: Optional[
     """Patches per CPU solver call for ``dim`` volumes and ``num_samples`` voxels per patch."""
     per_patch_bytes = max(1, int(num_samples)) * max(int(dim), int(num_samples), 1) * 8 * 6
     budget = MPPCA_CPU_BATCH_BYTES if batch_bytes is None else max(1, int(batch_bytes))
-    min_batch = (
-        _MPPCA_CPU_MIN_PATCH_BATCH
-        if budget >= MPPCA_CPU_BATCH_BYTES
-        else max(16, min(_MPPCA_CPU_MIN_PATCH_BATCH, (_MPPCA_CPU_MIN_PATCH_BATCH * budget) // MPPCA_CPU_BATCH_BYTES))
-    )
     batch = budget // per_patch_bytes
-    return int(max(min_batch, min(_MPPCA_CPU_MAX_PATCH_BATCH, batch)))
+    return int(max(_MPPCA_CPU_MIN_PATCH_BATCH, min(_MPPCA_CPU_MAX_PATCH_BATCH, batch)))
+
+
+def _solve_bounded_patches(solver, patches, limit, **kwargs):
+    """Split a wide row before the FP64 solve, preserving the reduction order on CPU and CUDA."""
+    count = len(patches)
+    limit = max(1, int(limit))
+    if count <= limit:
+        return solver(patches, **kwargs)
+
+    def allocate(shape):
+        if isinstance(patches, np.ndarray):
+            return np.empty(shape, dtype=patches.dtype)
+        return patches.new_empty(shape)
+
+    estimate = allocate(patches.shape)
+    theta = allocate((count,))
+    variance = allocate((count,)) if kwargs["return_sigma"] else None
+    for start in range(0, count, limit):
+        part = slice(start, start + limit)
+        estimate[part], theta[part], var_part = solver(patches[part], **kwargs)
+        if variance is not None:
+            variance[part] = var_part
+    return estimate, theta, variance
 
 
 def _resolve_dipy_cpu_workers(
@@ -662,7 +676,7 @@ def _mppca_cpu(
     avail_ram = query_host_available_ram_bytes()
     n_workers = _resolve_dipy_cpu_workers(max_workers, avail_ram_bytes=avail_ram, apply_low_ram_cap=True)
     n_workers = min(n_workers, nz_c, 16)
-    # Per-worker patch batch from the byte budget (MPPCA_CPU_BATCH_BYTES, scaled down under tight RAM), in whole x-rows.
+    # Per-worker patch batch from the byte budget (scaled down under tight RAM).
     if patch_batch is None:
         patch_batch = _mppca_cpu_patch_batch(dim, num_samples, batch_bytes=_mppca_cpu_batch_bytes(avail_ram))
     ny_step = max(1, min(ny_c, max(1, int(patch_batch) // max(1, nx_c))))
@@ -691,8 +705,8 @@ def _mppca_cpu(
                     sub = np.moveaxis(win[:, y0:y1, 0, :, :, :, :], 2, -1)
                     # sub shape: (nx_c, ny_b, px, py, pz, dim)
                     patches = np.ascontiguousarray(sub.reshape(nx_c * ny_b, num_samples, dim))
-                    xest, this_theta, this_var = _solve_mppca_batch_numpy(
-                        patches,
+                    xest, this_theta, this_var = _solve_bounded_patches(
+                        _solve_mppca_batch_numpy, patches, patch_batch,
                         dim=dim,
                         num_samples=num_samples,
                         tau_factor_sq=tau_factor_sq,
@@ -700,7 +714,8 @@ def _mppca_cpu(
                         return_sigma=return_sigma,
                     )
                     w_grid = this_theta.reshape(nx_c, ny_b)
-                    wx_grid = (xest * this_theta[:, None, None]).reshape(nx_c, ny_b, px, py, pz, dim)
+                    xest *= this_theta[:, None, None]
+                    wx_grid = xest.reshape(nx_c, ny_b, px, py, pz, dim)
                     wv_grid = (this_var * this_theta).reshape(nx_c, ny_b) if (return_sigma and this_var is not None) else None
                     for dx in range(px):
                         xs = slice(dx, dx + nx_c)
@@ -712,6 +727,7 @@ def _mppca_cpu(
                                 local_theta[xs, ys, z_dst, 0] += w_grid
                                 if local_var is not None and wv_grid is not None:
                                     local_var[xs, ys, z_dst] += wv_grid
+                    del patches, xest, wx_grid
 
         _inner()
         return kz0, local_thetax, local_theta, local_var
@@ -719,18 +735,14 @@ def _mppca_cpu(
     z_starts = np.linspace(rz, sz - rz, num=n_workers + 1, dtype=int)
     ranges = [(int(z_starts[i]), int(z_starts[i + 1])) for i in range(n_workers) if z_starts[i + 1] > z_starts[i]]
 
-    thetax = np.zeros((sx, sy, sz, dim), dtype=calc_dtype)
-    theta = np.zeros((sx, sy, sz, 1), dtype=calc_dtype)
-    var_acc = np.zeros((sx, sy, sz), dtype=calc_dtype) if return_sigma else None
-
     if len(ranges) == 1:
-        kz0, l_tx, l_th, l_v = _process_z_range(ranges[0])
-        z_slice = slice(kz0 - rz, kz0 - rz + l_tx.shape[2])
-        thetax[:, :, z_slice, :] += l_tx
-        theta[:, :, z_slice, :] += l_th
-        if var_acc is not None and l_v is not None:
-            var_acc[:, :, z_slice] += l_v
+        # The sole worker already covers the whole volume, including both halos.
+        _, thetax, theta, var_acc = _process_z_range(ranges[0])
     else:
+        thetax = np.zeros((sx, sy, sz, dim), dtype=calc_dtype)
+        theta = np.zeros((sx, sy, sz, 1), dtype=calc_dtype)
+        var_acc = np.zeros((sx, sy, sz), dtype=calc_dtype) if return_sigma else None
+
         # Scope BLAS/OpenMP single-threading ONCE outside the thread pool; calling
         # threadpool_limits inside worker threads races on process-global OpenBLAS state.
         from contextlib import nullcontext
@@ -743,9 +755,10 @@ def _mppca_cpu(
                 theta[:, :, z_slice, :] += l_th
                 if var_acc is not None and l_v is not None:
                     var_acc[:, :, z_slice] += l_v
+                del l_tx, l_th, l_v
 
-    denoised = thetax / theta
-    np.clip(denoised, 0.0, None, out=denoised)
+    np.divide(thetax, theta, out=thetax)
+    denoised = np.clip(thetax, 0.0, None, out=thetax)
     if return_sigma and var_acc is not None:
         sigma = np.sqrt(np.maximum(var_acc / theta[..., 0], 0.0))
         return denoised.astype(out_dtype, copy=False), sigma.astype(calc_dtype, copy=False)
@@ -780,7 +793,7 @@ def _mppca_cuda(
     patch_batch = adaptive_cuda_scaled_batch(
         per_item_bytes=per_patch_bytes,
         default_batch=4096,
-        min_batch=256,
+        min_batch=1,
         max_batch=8192,
         device=dev,
         windows_tdr_cap=2048,
@@ -796,6 +809,18 @@ def _mppca_cuda(
     ring_thetax = torch.zeros((sx, sy, pz, dim), device=dev, dtype=torch_dtype)
     ring_theta = torch.zeros((sx, sy, pz, 1), device=dev, dtype=torch_dtype)
     ring_var = torch.zeros((sx, sy, pz), device=dev, dtype=torch_dtype) if return_sigma else None
+
+    def _solve_rows(window, y0, y1, limit):
+        # Keep failed solve temporaries out of the retry frame.
+        sub = window[:, y0:y1, 0, :, :, :, :].permute(0, 1, 3, 4, 5, 2).contiguous()
+        patches = sub.view(nx_c * (y1 - y0), num_samples, dim)
+        xest, theta, variance = _solve_bounded_patches(
+            _solve_mppca_batch_torch, patches, limit, dim=dim, num_samples=num_samples,
+            tau_factor_sq=tau_factor_sq, return_sigma=return_sigma,
+        )
+        xest.mul_(theta[:, None, None])
+        weighted_var = (variance * theta).view(nx_c, -1) if variance is not None else None
+        return theta.view(nx_c, -1), xest.view(nx_c, -1, px, py, pz, dim), weighted_var
 
     def _flush_ring_slice(slot: int, z_global: int) -> None:
         denom = ring_theta[:, :, slot, :]
@@ -822,19 +847,15 @@ def _mppca_cuda(
                 y1 = min(ny_c, y0 + ny_step)
                 ny_b = y1 - y0
                 try:
-                    # Permute to (nx_c, ny_b, px, py, pz, dim)
-                    sub_t = win_t[:, y0:y1, 0, :, :, :, :].permute(0, 1, 3, 4, 5, 2).contiguous()
-                    patches_t = sub_t.view(nx_c * ny_b, num_samples, dim)
-                    xest, this_theta, this_var = _solve_mppca_batch_torch(
-                        patches_t,
-                        dim=dim,
-                        num_samples=num_samples,
-                        tau_factor_sq=tau_factor_sq,
-                        return_sigma=return_sigma,
-                    )
-                    w_grid = this_theta.view(nx_c, ny_b)
-                    wx_grid = (xest * this_theta[:, None, None]).view(nx_c, ny_b, px, py, pz, dim)
-                    wv_grid = (this_var * this_theta).view(nx_c, ny_b) if (return_sigma and this_var is not None) else None
+                    w_grid, wx_grid, wv_grid = _solve_rows(win_t, y0, y1, patch_batch)
+                except BaseException as exc:
+                    attempted = min(patch_batch, nx_c * ny_b)
+                    if not is_cuda_oom(exc) or attempted <= 1:
+                        raise
+                    patch_batch = max(1, attempted // 2)
+                    ny_step = max(1, patch_batch // nx_c)
+                else:
+                    # Never retry after the first write to the ring: it would double-count patches.
                     for dz in range(pz):
                         slot = (k - rz + dz) % pz
                         for dx in range(px):
@@ -845,12 +866,10 @@ def _mppca_cuda(
                                 ring_theta[xs, ys, slot, 0] += w_grid
                                 if ring_var is not None and wv_grid is not None:
                                     ring_var[xs, ys, slot] += wv_grid
+                    del w_grid, wx_grid, wv_grid
                     y0 = y1
-                except BaseException as exc:
-                    if not is_cuda_oom(exc) or ny_step <= 1:
-                        raise
-                    empty_cuda_cache_safely()
-                    ny_step = max(1, ny_step // 2)
+                    continue
+                empty_cuda_cache_safely()
 
             # Once k completes, global z = k - rz will never be touched by future k' > k!
             if k < sz - rz - 1:
@@ -972,7 +991,7 @@ def mppca_accelerated(
                 f"[DIPY MP-PCA] {label} on {resolved} ({type(exc).__name__}: {exc}); falling back to CPU.",
                 file=sys.stderr,
             )
-            empty_cuda_cache_safely()
+        empty_cuda_cache_safely()
 
     return _mppca_cpu(
         arr_np,
@@ -1225,7 +1244,7 @@ def gibbs_removal_accelerated(
         if n_sub <= 0:
             return
         avail_ram = query_host_available_ram_bytes()
-        batch_sz = 16 if (0 < avail_ram < 4 * GIB) else 32
+        batch_sz = 16 if avail_ram < 4 * GIB else 32
         n_workers = _resolve_dipy_cpu_workers(max_workers, avail_ram_bytes=avail_ram, apply_low_ram_cap=True)
         n_workers = min(n_workers, max(1, (n_sub + batch_sz - 1) // batch_sz), 16)
         batches = [(s, min(end, s + batch_sz)) for s in range(start, end, batch_sz)]
@@ -1292,7 +1311,7 @@ def gibbs_removal_accelerated(
             init_batch = adaptive_cuda_scaled_batch(
                 per_item_bytes=per_slice_bytes,
                 default_batch=512,
-                min_batch=32,
+                min_batch=1,
                 max_batch=1024,
                 device=dev,
                 windows_tdr_cap=128,
@@ -1303,7 +1322,7 @@ def gibbs_removal_accelerated(
             init_batch = adaptive_gpu_scaled_batch(
                 per_item_bytes=per_slice_bytes,
                 default_batch=128,
-                min_batch=16,
+                min_batch=1,
                 max_batch=256,
                 device=dev,
             )
@@ -1326,15 +1345,6 @@ def gibbs_removal_accelerated(
                 _scatter_slices(start, end, res_np)
                 done[start:end] = True
 
-            def _cuda_step(start: int, end: int) -> None:
-                try:
-                    _gpu_step(start, end)
-                except Exception as exc:
-                    if is_cuda_oom(exc):
-                        # C6/D8: release the CUDA and the MPS allocator cache before the chunk is halved and retried.
-                        empty_gpu_cache_safely()
-                    raise
-
             def _cpu_fallback_step(start: int, end: int) -> None:
                 if explicit_cuda:
                     raise RuntimeError("Gibbs CUDA chunk failed under explicit CUDA mode.")
@@ -1343,8 +1353,8 @@ def gibbs_removal_accelerated(
             run_cuda_chunked_with_oom_fallback(
                 n_slices,
                 initial_chunk_size=init_batch,
-                min_cuda_chunk_size=16,
-                cuda_step_fn=_cuda_step,
+                min_cuda_chunk_size=1,
+                cuda_step_fn=_gpu_step,
                 cpu_fallback_fn=None if explicit_cuda else _cpu_fallback_step,
             )
         except Exception as exc:
@@ -1366,11 +1376,13 @@ def gibbs_removal_accelerated(
                 f"[DIPY Gibbs] {label} on {resolved} ({type(exc).__name__}: {exc}); falling back to CPU.",
                 file=sys.stderr,
             )
-            empty_gpu_cache_safely()
-            _run_cpu_uncompleted(0, n_slices)
+        else:
+            return out
         finally:
             del g0_t, g1_t
             empty_gpu_cache_safely()
+        # Drop the failed step's traceback and device buffers before allocating CPU workspaces.
+        _run_cpu_uncompleted(0, n_slices)
     else:
         _run_cpu_range(0, n_slices)
 

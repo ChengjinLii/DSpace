@@ -27,12 +27,13 @@ class ComputeJob:
     dependencies: tuple[str, ...] = ()
 
 
-def available_resources():
+def available_resources(*, respect_limits=True):
     """Return the default CPU and memory budget; None means memory could not be measured."""
-    try:
-        cpus = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        cpus = os.cpu_count() or 1
+    from shared.hardware_adapt import global_ram_cap_bytes, linux_cgroup_limits
+    from shared.numeric_threads import available_cpu_count
+
+    limits = linux_cgroup_limits() if respect_limits and sys.platform.startswith("linux") else {}
+    cpus = available_cpu_count(limits=limits)
     if sys.platform == 'win32':
         from shared.hardware_adapt import GIB, query_host_memory_snapshot
 
@@ -43,7 +44,17 @@ def available_resources():
         from shared.platform_info import available_host_ram_bytes
 
         available = available_host_ram_bytes()
+        if limits:
+            remaining = limits["memory_available_bytes"]
+            if remaining is None:
+                remaining = limits["memory_limit_bytes"]
+            if remaining is not None:
+                available = remaining if available is None else min(available, remaining)
     memory = int(available * .7) if available is not None else None
+    if respect_limits and memory is not None:
+        cap = global_ram_cap_bytes()
+        if cap is not None:
+            memory = min(memory, cap)
     return cpus, memory
 
 

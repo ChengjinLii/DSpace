@@ -29,6 +29,92 @@ HAS_SCIPY = importlib.util.find_spec("scipy") is not None
 
 
 class HardwareAdaptUnitTests(unittest.TestCase):
+    def test_noddi_caps_automatic_concurrency_without_changing_explicit_settings(self):
+        from microstructure.noddi_accel import _resolve_noddi_cpu_workers as workers
+
+        with patch.dict(os.environ, {"SLICERDSPACE_STAGE_CPUS": ""}), patch("sys.platform", "linux"), \
+             patch("shared.hardware_adapt.query_host_available_ram_bytes", return_value=8 * GIB) as ram, \
+             patch("shared.numeric_threads.available_cpu_count", return_value=2):
+            self.assertEqual(workers(8, auto_nthreads=True, n_vox=1000, n_dirs=50), (2, False))
+            ram.return_value = 0
+            self.assertEqual(workers(8, auto_nthreads=True, n_vox=1000, n_dirs=50), (1, False))
+            self.assertEqual(workers(4, auto_nthreads=False, n_vox=1000, n_dirs=50), (4, False))
+
+    def test_zero_headroom_does_not_restore_full_parallelism(self):
+        from shared import hardware_adapt as hw
+        from preprocessing import dipy_accel as da
+
+        with patch.object(hw, "query_host_available_ram_bytes", return_value=0):
+            for platform in ("win32", "darwin", "linux"):
+                self.assertEqual(hw.adaptive_spawn_workers(16, platform_name=platform, total_ram_gib=128), 1)
+        self.assertEqual(da._low_ram_worker_cap(0), 1)
+        self.assertEqual(da._mppca_cpu_batch_bytes(0), 32 * MIB)
+        with patch.object(hw, "query_cuda_free_total_bytes", return_value=(0, 24 * GIB)):
+            for choose in (hw.adaptive_cuda_batch_size, hw.adaptive_cuda_scaled_batch):
+                self.assertEqual(choose(MIB, 128, min_batch=1), 1)
+        with patch.object(hw, "query_cuda_free_total_bytes", return_value=(16 * GIB, 24 * GIB)):
+            self.assertEqual(hw.adaptive_cuda_batch_size(GIB, 128, min_batch=1, safety_fraction=.25), 4)
+        with patch.object(hw, "query_gpu_free_total_bytes", return_value=(0, 24 * GIB)):
+            self.assertEqual(hw.adaptive_gpu_scaled_batch(MIB, 128, min_batch=1), 1)
+
+    def test_mps_is_bounded_by_shared_host_memory_and_allocator(self):
+        import sys
+        from types import SimpleNamespace
+        from shared import hardware_adapt as hw
+
+        mps = SimpleNamespace(recommended_max_memory=lambda: 24 * GIB, driver_allocated_memory=lambda: GIB)
+        with patch.dict(sys.modules, {"torch": SimpleNamespace(mps=mps)}), \
+             patch.object(hw, "is_mps_available", return_value=True), \
+             patch.object(hw, "query_host_available_ram_bytes", return_value=256 * MIB), \
+             patch.object(hw, "global_vram_cap_bytes", return_value=None):
+            self.assertEqual(hw.query_mps_free_total_bytes(), (256 * MIB, 24 * GIB))
+            mps.driver_allocated_memory = lambda: 24 * GIB
+            self.assertEqual(hw.query_mps_free_total_bytes(), (0, 24 * GIB))
+
+    def test_tail_oom_releases_tensors_before_fallback(self):
+        import weakref
+        refs, calls = [], []
+
+        def step(start, stop):
+            calls.append((start, stop))
+            if start:
+                tmp = np.empty(10)
+                refs.append(weakref.ref(tmp))
+                raise RuntimeError("CUDA out of memory")
+
+        def fallback(start, stop):
+            self.assertEqual((start, stop), (32, 33))
+            self.assertIsNone(refs[-1]())
+
+        with patch("shared.hardware_adapt.empty_gpu_cache_safely") as clear:
+            stats = run_cuda_chunked_with_oom_fallback(33, 32, step, min_chunk=0, cpu_fallback_fn=fallback)
+        self.assertEqual(calls, [(0, 32), (32, 33)])
+        clear.assert_called_once()
+        self.assertEqual(stats["cpu_fallback_items"], 1)
+        self.assertEqual(stats["oom_retries"], 1)
+
+    def test_single_and_cohort_jobs_respect_container_and_user_limits(self):
+        from shared.compute_schedule import available_resources
+        from shared.cohort_planning import available_cohort_resources
+        from shared.numeric_threads import effective_cpu_threads
+        from shared.hardware_adapt import query_host_available_ram_bytes
+
+        limits = dict(cpu_limit=2, memory_available_bytes=GIB, memory_limit_bytes=8 * GIB)
+        env = {"SLICERDSPACE_STAGE_CPUS": "", "SLICERDSPACE_MAX_RAM_GIB": ""}
+        with patch.dict(os.environ, env), patch("sys.platform", "linux"), \
+             patch("os.sched_getaffinity", create=True, return_value=set(range(64))), \
+             patch("shared.hardware_adapt.linux_cgroup_limits", return_value=limits), \
+             patch("shared.platform_info.available_host_ram_bytes", return_value=128 * GIB):
+            self.assertEqual(available_resources(), (2, int(.7 * GIB)))
+            self.assertEqual(effective_cpu_threads(default=16), 2)
+            self.assertEqual(query_host_available_ram_bytes(), int(.7 * GIB))
+            os.environ["SLICERDSPACE_MAX_RAM_GIB"] = "0.5"
+            self.assertEqual(available_cohort_resources(.8), (2, GIB // 2))
+            self.assertEqual(available_resources(), (2, GIB // 2))
+            limits["memory_available_bytes"] = 0
+            self.assertEqual(available_resources(), (2, 0))
+            self.assertEqual(available_cohort_resources(.8), (2, 0))
+
     def test_cuda_oom_detection_and_chunk_halving_to_cpu_fallback(self):
         class FakeCudaOutOfMemoryError(RuntimeError):
             pass
@@ -265,6 +351,45 @@ def _b2_mppca_noise_background_volume(shape, dim, seed):
 
 class MppcaCpuBatchSizingTests(unittest.TestCase):
     """Batch 2 request "MPPCA is very slow on Mac": byte-budgeted CPU patch batch, results unchanged."""
+
+    def test_mppca_splits_wide_rows_without_changing_accumulation(self):
+        from preprocessing import dipy_accel as da
+
+        x = np.random.default_rng(64).normal(size=(15, 8, 5, 9)).astype(np.float32)
+        opts = dict(rx=1, ry=1, rz=1, calc_dtype=x.dtype, out_dtype=x.dtype, max_workers=1)
+        self.assertEqual(da._mppca_cpu_patch_batch(288, 125, batch_bytes=32 * MIB), 19)
+        for sigma in (False, True):
+            expected = da._mppca_cpu(x, patch_batch=13, return_sigma=sigma, **opts)
+            with patch.object(da, "_solve_mppca_batch_numpy", wraps=da._solve_mppca_batch_numpy) as solve:
+                result = da._mppca_cpu(x, patch_batch=3, return_sigma=sigma, **opts)
+            self.assertEqual(max(len(call.args[0]) for call in solve.call_args_list), 3)
+            for actual, ref in zip(result if sigma else (result,), expected if sigma else (expected,)):
+                np.testing.assert_allclose(actual, ref, rtol=1e-6, atol=1e-6)
+
+    @unittest.skipUnless(HAS_TORCH, "requires torch")
+    def test_mppca_torch_retry_inside_row_matches_unsplit_solve(self):
+        from preprocessing import dipy_accel as da
+
+        # Run the same tensor code on CPU. Force a failure only on a partial final row.
+        x = np.random.default_rng(22).normal(size=(10, 5, 4, 6)).astype(np.float32)
+        opts = dict(rx=1, ry=1, rz=1, calc_dtype=x.dtype, out_dtype=x.dtype, device="cpu", return_sigma=True)
+        solve = da._solve_mppca_batch_torch
+        seen = []
+
+        def limited(patches, **kwargs):
+            seen.append(len(patches))
+            if len(seen) == 2:
+                raise RuntimeError("CUDA out of memory")
+            return solve(patches, **kwargs)
+
+        with patch.object(da, "adaptive_cuda_scaled_batch", return_value=16):
+            expected = da._mppca_cuda(x, **opts)
+            with patch.object(da, "_solve_mppca_batch_torch", side_effect=limited), \
+                 patch.object(da, "empty_cuda_cache_safely"):
+                actual = da._mppca_cuda(x, **opts)
+        self.assertEqual(seen[:3], [16, 8, 4])
+        for got, ref in zip(actual, expected):
+            np.testing.assert_allclose(got, ref, rtol=1e-6, atol=1e-6)
 
     def test_b2_mppca_cpu_solver_batch_bounded_at_high_volume_count(self):
         # Before the fix the CPU batch was a fixed ~2048 patches (here all 26 rows = 520 patches at 288

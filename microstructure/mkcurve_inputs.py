@@ -132,14 +132,13 @@ def _prepare_masked_signals(dwi_path, bval_path, bvec_path, mask_path, directory
     n_vols = len(weighted) + 1
 
     total_bytes = int(count) * int(n_vols) * 8
-    avail_ram = 0
     try:
         from shared.hardware_adapt import query_host_available_ram_bytes
 
         avail_ram = int(query_host_available_ram_bytes())
     except Exception:
         avail_ram = 0
-    use_in_ram = total_bytes <= _IN_RAM_STAGE_MAX_BYTES and (avail_ram <= 0 or total_bytes <= avail_ram // 8)
+    use_in_ram = total_bytes <= _IN_RAM_STAGE_MAX_BYTES and total_bytes <= avail_ram // 8
 
     source_image, close_img, temp_uncomp = _open_uncompressed_dwi(dwi_path, directory)
     masked_path = Path(directory) / "masked_signals.npy"

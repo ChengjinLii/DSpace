@@ -25,18 +25,25 @@ def available_cohort_resources(
     cgroup_root=Path('/sys/fs/cgroup'),
 ):
     from shared.compute_schedule import available_resources
-    from shared.hardware_adapt import linux_cgroup_limits
+    from shared.hardware_adapt import global_ram_cap_bytes, linux_cgroup_limits
 
-    cpus, memory = available_resources()
+    # Apply limits once, after choosing the cohort fraction and cgroup paths.
+    cpus, memory = available_resources(respect_limits=False)
     if memory is not None:
         memory = int(memory / .7 * fraction)
     # Respect nested Linux cgroup v1/v2 container limits in addition to CPU affinity and host RAM.
     limits = linux_cgroup_limits(proc_cgroup_path=proc_cgroup_path, cgroup_root=cgroup_root)
     if limits['cpu_limit'] is not None:
         cpus = min(cpus, limits['cpu_limit'])
-    if limits['memory_available_bytes'] is not None:
-        free = int(limits['memory_available_bytes'] * fraction)
+    remaining = limits['memory_available_bytes']
+    if remaining is None:
+        remaining = limits['memory_limit_bytes']
+    if remaining is not None:
+        free = int(remaining * fraction)
         memory = min(memory, free) if memory is not None else free
+    cap = global_ram_cap_bytes()
+    if cap is not None and memory is not None:
+        memory = min(memory, cap)
     return cpus, memory or 0
 
 

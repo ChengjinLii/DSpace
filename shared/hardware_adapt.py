@@ -125,17 +125,17 @@ def query_mps_free_total_bytes() -> tuple[int, int] | None:
         mps_ns = getattr(torch, "mps", None)
         rec_fn = getattr(mps_ns, "recommended_max_memory", None)
         total_b = int(rec_fn()) if callable(rec_fn) else 0
+        # MPS shares RAM with the host. The driver recommendation is not live headroom.
+        host_budget = query_host_available_ram_bytes()
         if total_b <= 0:
-            total_b = max(int(2 * GIB), int(query_host_available_ram_bytes() * 0.60))
+            total_b = int(host_budget * 0.60)
         cur_fn = getattr(mps_ns, "current_allocated_memory", None)
         drv_fn = getattr(mps_ns, "driver_allocated_memory", None)
         used_cur = int(cur_fn()) if callable(cur_fn) else 0
         used_drv = int(drv_fn()) if callable(drv_fn) else 0
         used_b = max(0, used_cur, used_drv)
-        if global_vram_cap_bytes() is not None:
-            return _apply_vram_cap(max(0, total_b - used_b), total_b, used_b=used_b)
-        free_b = min(total_b, max(int(64 * MIB), total_b - used_b))
-        return int(free_b), int(total_b)
+        free_b = min(host_budget, max(0, total_b - used_b))
+        return _apply_vram_cap(free_b, total_b, used_b=used_b)
     except Exception:
         return None
 
@@ -313,10 +313,9 @@ def adaptive_cuda_batch_size(
     if info is None:
         return base
     free_b, _ = info
-    budget = max(int(64 * MIB), int(free_b * float(safety_fraction)))
-    denom = max(1, int(per_item_bytes))
-    fitted = budget // denom
-    return max(int(min_batch), min(int(max_batch), min(base, int(fitted)) if free_b < 12 * GIB else min(int(max_batch), max(base, min(base, int(fitted))))))
+    budget = int(free_b * float(safety_fraction))
+    fitted = budget // max(1, int(per_item_bytes))
+    return max(int(min_batch), min(base, fitted))
 
 
 def adaptive_gpu_scaled_batch(
@@ -334,7 +333,7 @@ def adaptive_gpu_scaled_batch(
     if info is None:
         return base
     free_b, _ = info
-    budget = max(int(32 * MIB), int(free_b * float(safety_fraction)))
+    budget = int(free_b * float(safety_fraction))
     max_safe = max(int(min_batch), budget // max(1, int(per_item_bytes)))
     return max(int(min_batch), min(base, max_safe))
 
@@ -377,7 +376,7 @@ def adaptive_cuda_scaled_batch(
         # Leave extra headroom on 4-8 GiB WDDM GPUs so DWM + Slicer OpenGL never push
         # PyTorch allocations into WDDM shared system RAM (20x slowdown).
         eff_safety = min(eff_safety, 0.25)
-    budget = max(int(32 * MIB), int(free_b * eff_safety))
+    budget = int(free_b * eff_safety)
     max_safe = max(int(min_batch), budget // max(1, int(per_item_bytes)))
     return max(int(min_batch), min(base, max_safe))
 
@@ -404,8 +403,8 @@ def run_cuda_chunked_with_oom_fallback(
     total = int(n_items)
     if total <= 0:
         return [] if return_list else {"chunks": 0, "oom_retries": 0, "cpu_fallback_items": 0, "final_chunk": eff_init}
-    chunk = max(eff_min, eff_init)
     floor = max(1, eff_min)
+    chunk = max(floor, eff_init)
     start = 0
     chunks = 0
     oom_retries = 0
@@ -420,21 +419,21 @@ def run_cuda_chunked_with_oom_fallback(
             start = stop
             chunks += 1
         except BaseException as exc:
-            if not is_cuda_oom(exc):
+            if not is_cuda_oom(exc) or (stop - start <= floor and cpu_fallback_fn is None):
                 raise
-            oom_retries += 1
-            empty_cuda_cache_safely()
-            if chunk > floor:
-                chunk = max(floor, chunk // 2)
-                continue
-            if cpu_fallback_fn is not None:
-                res_fb = cpu_fallback_fn(start, total)
-                if return_list:
-                    collected.append(res_fb)
-                cpu_items = total - start
-                start = total
-                break
-            raise
+        else:
+            continue
+        # Leave the exception handler first: its traceback owns the failed chunk's tensors.
+        oom_retries += 1
+        empty_gpu_cache_safely()
+        if stop - start > floor:
+            chunk = max(floor, (stop - start) // 2)
+            continue
+        res_fb = cpu_fallback_fn(start, total)
+        if return_list:
+            collected.append(res_fb)
+        cpu_items = total - start
+        break
     if return_list:
         return collected
     return {
@@ -445,31 +444,26 @@ def run_cuda_chunked_with_oom_fallback(
     }
 
 
+def global_ram_cap_bytes() -> int | None:
+    """Return a positive, finite user RAM ceiling when one is configured."""
+    try:
+        cap = int(float(os.environ.get("SLICERDSPACE_MAX_RAM_GIB", "")) * GIB)
+    except (ValueError, OverflowError):
+        return None
+    return cap if cap > 0 else None
+
+
 def query_host_available_ram_bytes() -> int:
-    """Return conservative available host RAM in bytes."""
-    cap_b: int | None = None
-    cap_env = os.environ.get("SLICERDSPACE_MAX_RAM_GIB", "").strip()
-    if cap_env:
-        try:
-            parsed = int(float(cap_env) * GIB)
-            if parsed > 0:
-                cap_b = parsed
-        except ValueError:
-            pass
+    """Return a conservative budget. A measured zero means exhausted memory."""
     try:
         from shared.compute_schedule import available_resources
 
         _, eff_b = available_resources()
-        if sys.platform.startswith("linux"):
-            cg_avail = linux_cgroup_limits().get("memory_available_bytes")
-            if cg_avail is not None:
-                budget = int(cg_avail * 0.7)
-                eff_b = budget if eff_b is None else min(eff_b, budget)
         if eff_b is not None:
-            return min(eff_b, cap_b) if cap_b is not None else eff_b
+            return eff_b
     except Exception:
         pass
-    return min(8 * GIB, cap_b) if cap_b is not None else 8 * GIB
+    return min(8 * GIB, global_ram_cap_bytes() or 8 * GIB)
 
 
 available_ram_bytes = query_host_available_ram_bytes
@@ -503,16 +497,8 @@ def adaptive_cpu_slab_z(
 
 def host_total_ram_gib(*, respect_env_cap: bool = True) -> float | None:
     """Return physical host RAM in GiB accurately across Linux, Windows, and macOS (incl. Rosetta 2)."""
-    cap_gib: float | None = None
-    if respect_env_cap:
-        cap_env = os.environ.get("SLICERDSPACE_MAX_RAM_GIB", "").strip()
-        if cap_env:
-            try:
-                parsed = float(cap_env)
-                if parsed > 0:
-                    cap_gib = parsed
-            except ValueError:
-                pass
+    cap = global_ram_cap_bytes() if respect_env_cap else None
+    cap_gib = cap / GIB if cap is not None else None
 
     total_gib: float | None = None
     if sys.platform == "darwin":
@@ -641,13 +627,9 @@ def adaptive_spawn_workers(
     is_spawn = plat in {"win32", "darwin"}
     if available_ram_gib is None:
         avail_b = query_host_available_ram_bytes()
-        avail = float(avail_b) / float(GIB) if avail_b > 0 else None
+        avail = max(0.0, float(avail_b) / float(GIB))
     else:
         avail = max(0.0, float(available_ram_gib))
-    if tot is None and avail is None:
-        if is_spawn or enforce_on_linux:
-            return min(req, int(max_workers), 4 if is_spawn else int(max_workers))
-        return req
     per_worker = max(0.5, float(per_worker_ram_gib))
     limits: list[int] = [req]
     high_ram_linux = (
@@ -655,7 +637,7 @@ def adaptive_spawn_workers(
         and not enforce_on_linux
         and tot is not None
         and tot > 48.0
-        and (avail is None or avail > 48.0)
+        and avail > 48.0
     )
     if not high_ram_linux:
         limits.append(int(max_workers))
@@ -668,11 +650,8 @@ def adaptive_spawn_workers(
         elif tot <= 36.0 and is_spawn:
             tot_budget = min(tot_budget, 4)
         limits.append(tot_budget)
-    if avail is not None:
-        # ``available_ram_gib`` already reflects currently free headroom (excluding OS/parent process
-        # and the 30% safety factor from ``available_resources``), so bound new workers strictly by it.
-        avail_budget = max(1, int(max(0.0, avail) // per_worker))
-        limits.append(avail_budget)
+    # Headroom already excludes the safety factor applied by available_resources.
+    limits.append(max(1, int(avail // per_worker)))
     return max(1, min(limits))
 
 
@@ -1003,16 +982,8 @@ def query_host_memory_snapshot(
       - ``effective_available_ram_gib``: ``min(available_ram_gib, commit_available_gib)`` when both
         are known, otherwise whichever is observable
     """
-    cap_gib: float | None = None
-    if respect_env_cap:
-        cap_env = os.environ.get("SLICERDSPACE_MAX_RAM_GIB", "").strip()
-        if cap_env:
-            try:
-                parsed_cap = float(cap_env)
-                if parsed_cap > 0:
-                    cap_gib = parsed_cap
-            except ValueError:
-                pass
+    cap = global_ram_cap_bytes() if respect_env_cap else None
+    cap_gib = cap / GIB if cap is not None else None
 
     total_gib: float | None = None
     avail_gib: float | None = None
@@ -1159,13 +1130,12 @@ def optimal_cpu_torch_threads(
         reserved_cpus = int(env_stage)
     if reserved_cpus is not None and int(reserved_cpus) > 0:
         return max(1, min(int(reserved_cpus), eff_cap))
-    mem_b = 0
+    mem_b = None
     try:
         from shared.compute_schedule import available_resources
 
         cpus, mem_b = available_resources()
         cpus = max(1, int(cpus))
-        mem_b = int(mem_b or 0)
     except Exception:
         cpus = max(1, int(os.cpu_count() or 4))
     plat = sys.platform if platform_name is None else str(platform_name).lower()
@@ -1175,7 +1145,7 @@ def optimal_cpu_torch_threads(
         p_cap = max(4, cpus - 2) if cpus <= 10 else max(6, (cpus * 3) // 4)
         return max(1, min(cpus, p_cap, int(max_conv_threads)))
     if server_max_threads is not None and plat.startswith("linux") and cpus >= 32:
-        tot_gib = (float(mem_b) / float(GIB)) if mem_b > 0 else host_total_ram_gib()
+        tot_gib = (float(mem_b) / float(GIB)) if mem_b is not None else host_total_ram_gib()
         if tot_gib is not None and tot_gib > 48.0:
             socket_phys = linux_single_socket_physical_cores(cpus)
             target = min(cpus, socket_phys, int(server_max_threads))

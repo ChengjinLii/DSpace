@@ -912,13 +912,9 @@ def _optimize_dwi_mif_volume_strides_in_ram(dwi_mif: Path) -> None:
         except Exception:
             avail_ram = 0
         min_slab_ram = max(2 * bytes_per_s2_across_vols, 64 * 1024 * 1024)
-        if avail_ram > 0 and avail_ram < min_slab_ram:
+        if avail_ram < min_slab_ram:
             return
-        slab_budget = (
-            min(192 * 1024 * 1024, max(bytes_per_s2_across_vols, avail_ram // 8))
-            if avail_ram > 0
-            else 192 * 1024 * 1024
-        )
+        slab_budget = min(192 * 1024 * 1024, max(bytes_per_s2_across_vols, avail_ram // 8))
         slab_s2 = max(1, min(s2, slab_budget // bytes_per_s2_across_vols))
 
         with dwi_mif.open("rb") as in_f, tmp_mif.open("wb") as out_f:
@@ -929,7 +925,7 @@ def _optimize_dwi_mif_volume_strides_in_ram(dwi_mif: Path) -> None:
             buf_full = np.empty((d_vols, slab_s2, s1, s0), dtype="<f4")
             for s2_start in range(0, s2, slab_s2):
                 s2_len = min(slab_s2, s2 - s2_start)
-                buf = buf_full if s2_len == slab_s2 else np.empty((d_vols, s2_len, s1, s0), dtype="<f4")
+                buf = buf_full[:, :s2_len]
                 slab_bytes = s2_len * slice_bytes
                 for vol_idx in range(d_vols):
                     in_f.seek(offset + vol_idx * vol_bytes + s2_start * slice_bytes)
@@ -942,6 +938,7 @@ def _optimize_dwi_mif_volume_strides_in_ram(dwi_mif: Path) -> None:
                         read_total += chunk_n
                 slab_out = np.ascontiguousarray(np.moveaxis(buf, 0, -1))
                 out_f.write(memoryview(slab_out.reshape(-1)).cast("B"))
+                del slab_out
             if file_size > expected_bytes:
                 in_f.seek(expected_bytes)
                 shutil.copyfileobj(in_f, out_f, length=8 * 1024 * 1024)
@@ -1178,10 +1175,10 @@ def run_csd_act(config: CSDActConfig, *, log: Optional[Callable[[str], None]] = 
                 # behind tcksift2 (~5.1 GiB peak combined; macOS reports ~4-5 GiB available due to
                 # purgeable file cache) while keeping <=12 GiB or <3 GiB-avail hosts strictly serial.
                 very_tight_ram = (total_ram_gib is not None and total_ram_gib <= 12.0) or (
-                    avail_ram_b > 0 and avail_ram_b < 3 * GIB
+                    avail_ram_b < 3 * GIB
                 )
                 moderate_ram = (total_ram_gib is not None and total_ram_gib <= 20.0) or (
-                    avail_ram_b > 0 and avail_ram_b < 10 * GIB
+                    avail_ram_b < 10 * GIB
                 )
                 if very_tight_ram:
                     post_workers = 1
