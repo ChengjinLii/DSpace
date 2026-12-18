@@ -140,6 +140,13 @@ def _source_signature(source: Path, extra: dict[str, Path]) -> dict[str, Any]:
             "size": stat.st_size,
             "mtime_ns": stat.st_mtime_ns,
         }
+    from shared.input_import import _nhdr_data_file, _path_signature
+
+    data_file = _nhdr_data_file(source)
+    if data_file is not None and (raw := _path_signature(data_file)) is not None:
+        records["raw"] = raw
+    if source.suffix.lower() in (".nrrd", ".nhdr") and "metadata_path" in extra:
+        records["metadata_path"] = _path_signature(extra["metadata_path"], hash_contents=True)
     return records
 
 
@@ -179,11 +186,12 @@ def prepare_convertible_root(
                 if kind != "nrrd":
                     return dest_root
                 # Gradient frame (batch 2): bvecs imported before the fix from an oblique NRRD are imported again.
-                from shared.input_import import _canonical_targets, _nrrd_import_gradients_current
+                from shared.input_import import _canonical_targets, _nrrd_import_gradients_current, _nrrd_metadata_current
 
-                if _nrrd_import_gradients_current(source_file, _canonical_targets(dest_root)):
+                if (_nrrd_metadata_current(input_dir, signature.get("metadata_path"))
+                        and _nrrd_import_gradients_current(source_file, _canonical_targets(dest_root))):
                     return dest_root
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, AttributeError):
             pass
 
     from shared.input_import import InputImportConfig, prepare_inputs

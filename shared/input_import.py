@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -273,7 +274,7 @@ def _convert_nrrd_to_fsl_python(source: Path, targets: dict[str, Path], *, dry_r
         raise ValueError(f"Expected 3 spatial axes and 1 diffusion axis in NRRD header (kinds={kinds}): {source}")
 
     grad_axis = grad_axes[0]
-    vol4d = np.ascontiguousarray(np.moveaxis(data, grad_axis, -1))
+    vol4d = np.moveaxis(data, grad_axis, -1)
     n_vols = int(vol4d.shape[3])
 
     space_str = str(header.get("space", "right-anterior-superior")).strip()
@@ -354,6 +355,14 @@ def _nrrd_import_gradient_check(source: Path, targets: dict[str, Path]) -> dict[
         rows[source_moving] = expected / np.linalg.norm(expected, axis=1, keepdims=True)
         error = float(gradient_frame.axis_angle_degrees(bvecs[source_moving], rows[source_moving]).max())
     return dict(count=count, max_error_deg=error, rows=rows)
+
+
+def _nrrd_metadata_current(input_dir: Path, expected: dict[str, Any] | None) -> bool:
+    """A receipt alone cannot guarantee the published sidecar still exists and matches."""
+    if expected is None:
+        return True
+    actual = _path_signature(input_dir / "dwi.json", hash_contents=True)
+    return actual is not None and actual["sha256"] == expected.get("sha256")
 
 
 def _nrrd_import_gradients_current(source: Path, targets: dict[str, Path]) -> bool:
@@ -493,7 +502,7 @@ def build_import_plan(config: InputImportConfig) -> dict[str, Any]:
             if source_kind == "nifti"
             else None,
             "metadata": (config.metadata_path or _sidecar_for(source, ".json")).expanduser().as_posix()
-            if source_kind == "nifti"
+            if source_kind == "nifti" or (source_kind == "nrrd" and config.metadata_path is not None)
             else None,
             "mask": config.mask_path.expanduser().as_posix() if config.mask_path else None,
         },
@@ -630,10 +639,34 @@ def _import_source_signatures(
             "metadata": _path_signature(metadata),
             "mask": mask_sig,
         }
-    return {
+    signatures = {
         "dwi": _path_signature(source),
         "mask": mask_sig,
     }
+    if config.metadata_path is not None:
+        signatures["metadata"] = _path_signature(config.metadata_path, hash_contents=True)
+    data_file = _nhdr_data_file(source)
+    if data_file is not None and (raw_sig := _path_signature(data_file)) is not None:
+        signatures["raw"] = raw_sig
+    return signatures
+
+
+def _nhdr_data_file(header: Path) -> Path | None:
+    """The single data file that an NHDR header names (relative to the header), else ``None``."""
+    if header.suffix.lower() != ".nhdr":
+        return None
+    try:
+        text = header.read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return None
+    match = re.search(r"^data\s*file\s*:\s*(.+)$", text, re.IGNORECASE | re.MULTILINE)
+    if match is None:
+        return None
+    value = match.group(1).strip()
+    if not value or value.upper().startswith("LIST") or "%" in value:
+        return None
+    path = Path(value)
+    return path if path.is_absolute() else header.parent / path
 
 
 def _output_signatures(targets: dict[str, Path], *, hash_contents: bool = False) -> dict[str, Any]:
@@ -1165,6 +1198,8 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
     source_kind = plan["source_kind"]
     backend = plan["backend"]
     hash_outputs = source_kind == "dicom" and config.output_kind == "canonical-nifti"
+    if source_kind == "nrrd" and config.metadata_path is not None and not config.dry_run:
+        _validate_optional_metadata(config.metadata_path.expanduser(), explicit=True)
     if source_kind == "dicom" and config.dicom_series is None and not config.dry_run:
         from shared.dicom_input import scan_series
         series = scan_series(source)
@@ -1199,6 +1234,7 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
             ))
             and saved.get("output_signatures") == _output_signatures(targets, hash_contents=hash_outputs)
             and (config.mask_path is None or _readable_mask_header(targets["mask"]))
+            and (source_kind != "nrrd" or _nrrd_metadata_current(targets["input_dir"], source_sigs.get("metadata")))
             and (source_kind != "nrrd" or _nrrd_import_gradients_current(source, targets))
         ):
             if source_kind == "dicom":
@@ -1363,6 +1399,9 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
 
                     conv_img = nib.load(str(staged_targets["dwi"]))
                     _validate_optional_mask(config.mask_path, conv_img.shape[:3], conv_img.affine)
+                if source_kind == "nrrd" and config.metadata_path is not None:
+                    metadata = config.metadata_path.expanduser().resolve()
+                    copy_file_atomic(metadata, staged_targets["metadata"])
                 has_staged_metadata = staged_targets["metadata"].is_file()
                 if has_staged_metadata:
                     _validate_optional_metadata(staged_targets["metadata"], explicit=False)
@@ -1379,6 +1418,8 @@ def prepare_inputs(config: InputImportConfig) -> dict[str, Any]:
                     _publish_nifti_gz(config.mask_path.expanduser().resolve(), targets["mask"], force=config.force)
                 if config.force:
                     protected = {config.mask_path.expanduser().resolve()} if config.mask_path is not None else set()
+                    if source_kind == "nrrd" and config.metadata_path is not None:
+                        protected.add(config.metadata_path.expanduser().resolve())
                     _cleanup_stale_canonical_artifacts(
                         targets,
                         keep_metadata=has_staged_metadata,
@@ -1581,7 +1622,6 @@ def import_dicom_series(config: InputImportConfig, series: Mapping[str, Any]) ->
 def import_detached_nrrd(config: InputImportConfig, raw: Path) -> dict[str, Any]:
     """Use the selected detached data with a temporary copy of the NHDR."""
     from dataclasses import replace
-    import re
     from tempfile import TemporaryDirectory
 
     if config.source.suffix.lower() != ".nhdr" or not raw.is_file():

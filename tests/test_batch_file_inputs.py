@@ -17,6 +17,56 @@ from shared.cohort_planning import image_size, plan_cohort
 
 
 class BatchFileInputTests(unittest.TestCase):
+    def test_nhdr_reuse_tracks_detached_data_and_metadata(self):
+        from shared import input_import
+        from shared.convertible_input import prepare_convertible_root
+
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            header = folder / "scan.nhdr"
+            header.write_text(
+                "NRRD0005\ntype: short\ndimension: 4\nspace: right-anterior-superior\nsizes: 3 2 2 4\n"
+                "space directions: (1,0,0) (0,1,0) (0,0,1) none\nkinds: domain domain domain list\n"
+                "encoding: raw\nendian: little\nspace origin: (0,0,0)\nDWMRI_b-value:=1000\n"
+                "DWMRI_gradient_0000:=0 0 0\nDWMRI_gradient_0001:=1 0 0\nDWMRI_gradient_0002:=0 1 0\n"
+                "DWMRI_gradient_0003:=0 0 1\ndata file: scan.raw\n\n", encoding="ascii",
+            )
+            raw = folder / "scan.raw"
+            source = folder / "scan.json"
+            dest = folder / "out" / "input"
+            metadata = dest / "dwi.json"
+
+            def prepare():
+                prepare_convertible_root(header, "sub", target_root=dest.parent)
+
+            with patch.object(input_import, "_convert_nrrd_to_fsl_python",
+                              wraps=input_import._convert_nrrd_to_fsl_python) as convert:
+                for value in (1, 2):
+                    raw.write_bytes(np.full(48, value, dtype="<i2").tobytes())
+                    stamp = 1700000000 + value
+                    os.utime(raw, (stamp, stamp))
+                    prepare()
+                    prepare()
+                    self.assertEqual(convert.call_count, value)
+                    image = nib.load(dest / "data.nii.gz")
+                    np.testing.assert_array_equal(np.asarray(image.dataobj), value)
+                source.write_text('{"EchoTime":0.08}')
+                prepare()
+                self.assertEqual(metadata.read_bytes(), source.read_bytes())
+                for path in (metadata, source):
+                    mt = path.stat().st_mtime_ns
+                    path.write_text('{"EchoTime":0.09}')
+                    os.utime(path, ns=(mt, mt))
+                    prepare()
+                    self.assertEqual(metadata.read_bytes(), source.read_bytes())
+                source.write_text("[]")
+                with self.assertRaisesRegex(ValueError, "JSON object"):
+                    prepare()
+                self.assertEqual(json.loads(metadata.read_text()), {"EchoTime": 0.09})
+                source.unlink()
+                prepare()
+                self.assertFalse(metadata.exists())
+
     def run_batch(self, *args):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return batch.main(list(map(str, args)))
