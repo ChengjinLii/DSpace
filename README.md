@@ -4,7 +4,7 @@
 
 **3D-Slicer-Independent Diffusion MRI Algorithms, Performance Optimizations & Parallel Cohort Scheduling**
 
-[English](README.md) | [简体中文](README.zh-CN.md) | [Third-Party Notices](THIRD_PARTY_NOTICES.md) | [Citation](CITATION.cff)
+[English](README.md) | [简体中文](README.zh-CN.md) | [Preprint (arXiv)](https://arxiv.org/abs/2612.32230) | [Third-Party Notices](THIRD_PARTY_NOTICES.md) | [Citation](#citation)
 
 </div>
 
@@ -234,6 +234,28 @@ Standalone performance benchmark scripts are preserved under [`scripts/`](script
 - `scripts/benchmark_dki_dense_metrics.py` & `scripts/benchmark_mkcurve_qr.py`
 - `scripts/benchmark_wma_fibers.py` & `scripts/benchmark_wma_transform.py`
 - `scripts/benchmark_diffusion_chunk_io.py`
+
+---
+
+## Citation
+
+If you use DSpace in your research, please cite the SlicerDSpace preprint
+([arXiv:2612.32230](https://arxiv.org/abs/2612.32230),
+[DOI: 10.48550/arXiv.2612.32230](https://doi.org/10.48550/arXiv.2612.32230);
+structured metadata in [`CITATION.cff`](CITATION.cff)) along with the component methods used in your analysis ([DDSurfer](https://doi.org/10.1002/advs.76596), [DDSeg](https://doi.org/10.1016/j.neuroimage.2021.117934), and [DDParcel](https://doi.org/10.1109/TMI.2023.3331691)):
+
+```bibtex
+@misc{li2026slicerdspacediffusionmriframework,
+  title         = {SlicerDSpace: A Diffusion MRI Framework for Brain Microstructure and Connectivity Analyses with T1w-Free Anatomical Priors in Diffusion Space},
+  author        = {Chengjin Li and Wenjun Ji and Wei Zhang and Xiaofan Wang and Xi Zhu and Yijie Li and Fan Zhang},
+  year          = {2026},
+  eprint        = {2612.32230},
+  archivePrefix = {arXiv},
+  primaryClass  = {eess.IV},
+  doi           = {10.48550/arXiv.2612.32230},
+  url           = {https://arxiv.org/abs/2612.32230}
+}
+```
 
 ---
 

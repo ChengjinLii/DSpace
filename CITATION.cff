@@ -20,18 +20,31 @@ abstract: >-
   DTI, SAF, UKF), bundle analysis (WMQL, TractCloud, WMA), and connectomics.
 preferred-citation:
   type: article
-  title: "SlicerDSpace: a T1-weighted-image-free 3D Slicer workflow for diffusion MRI anatomical priors, microstructure and connectivity analysis"
+  title: "SlicerDSpace: A Diffusion MRI Framework for Brain Microstructure and Connectivity Analyses with T1w-Free Anatomical Priors in Diffusion Space"
   authors:
     - family-names: Li
       given-names: Chengjin
-    - family-names: Zhang
-      given-names: Wei
     - family-names: Ji
       given-names: Wenjun
     - family-names: Zhang
+      given-names: Wei
+    - family-names: Wang
+      given-names: Xiaofan
+    - family-names: Zhu
+      given-names: Xi
+    - family-names: Li
+      given-names: Yijie
+    - family-names: Zhang
       given-names: Fan
   year: 2026
-  notes: "Manuscript in preparation; replace this entry with the final publication metadata after acceptance."
+  month: 12
+  doi: "10.48550/arXiv.2612.32230"
+  url: "https://arxiv.org/abs/2612.32230"
+  identifiers:
+    - type: other
+      value: "arXiv:2612.32230"
+      description: "arXiv preprint (eess.IV)"
+  notes: "arXiv preprint arXiv:2612.32230 (eess.IV)."
 references:
   # The three method papers below were verified individually against
   # Crossref (https://api.crossref.org/works/<doi>) before being added

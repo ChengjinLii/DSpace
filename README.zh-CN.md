@@ -4,7 +4,7 @@
 
 **完全脱离 3D Slicer 的扩散磁共振（dMRI）算法、性能优化与并行队列调度套件**
 
-[English](README.md) | [简体中文](README.zh-CN.md) | [第三方声明](THIRD_PARTY_NOTICES.md) | [引用方式](CITATION.cff)
+[English](README.md) | [简体中文](README.zh-CN.md) | [预印本 (arXiv)](https://arxiv.org/abs/2612.32230) | [第三方声明](THIRD_PARTY_NOTICES.md) | [引用方式](#引用)
 
 </div>
 
@@ -161,6 +161,25 @@ dspace-batch \
 
 ```bash
 pytest -v tests/
+```
+
+---
+
+## 引用
+
+若在研究中使用了 DSpace，请先引用 SlicerDSpace 预印本论文（[arXiv:2612.32230](https://arxiv.org/abs/2612.32230)，[DOI: 10.48550/arXiv.2612.32230](https://doi.org/10.48550/arXiv.2612.32230)；结构化元数据见 [`CITATION.cff`](CITATION.cff)），并同时引用分析中实际使用的组件方法（[DDSurfer](https://doi.org/10.1002/advs.76596)、[DDSeg](https://doi.org/10.1016/j.neuroimage.2021.117934)、[DDParcel](https://doi.org/10.1109/TMI.2023.3331691)）：
+
+```bibtex
+@misc{li2026slicerdspacediffusionmriframework,
+  title         = {SlicerDSpace: A Diffusion MRI Framework for Brain Microstructure and Connectivity Analyses with T1w-Free Anatomical Priors in Diffusion Space},
+  author        = {Chengjin Li and Wenjun Ji and Wei Zhang and Xiaofan Wang and Xi Zhu and Yijie Li and Fan Zhang},
+  year          = {2026},
+  eprint        = {2612.32230},
+  archivePrefix = {arXiv},
+  primaryClass  = {eess.IV},
+  doi           = {10.48550/arXiv.2612.32230},
+  url           = {https://arxiv.org/abs/2612.32230}
+}
 ```
 
 ---
